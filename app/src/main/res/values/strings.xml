@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">ريمو انتيفيروس</string>
+    <string name="app_tagline">حماية شاملة فورية لهاتفك</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_scan">الفحص</string>
+    <string name="nav_firewall">الجدار</string>
+    <string name="nav_tools">الحماية</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_firewall_name">جدار الحماية</string>
+    <string name="channel_firewall_desc">إشعار تشغيل جدار الحماية المحلي الدائم وحظر الاتصال للتطبيقات المحددة</string>
+    <string name="channel_autoscan_name">الفحص التلقائي</string>
+    <string name="channel_autoscan_desc">نتائج الفحص الأمني الدوري وتنبيهات الذاكرة الخارجية</string>
+    <string name="channel_realtime_name">الحماية الفورية</string>
+    <string name="channel_realtime_desc">فحص التطبيقات الجديدة فور تثبيتها والتنبيه قبل استخدامها</string>
+    <string name="channel_threats_name">تنبيهات الفيروسات والتهديدات</string>
+    <string name="channel_threats_desc">إشعارات عالية الأولوية في الخلفية وشاشة القفل فور اكتشاف أي فيروس أو برنامج خبيث</string>
+
+    <!-- VPN Notification -->
+    <string name="vpn_notif_title">ريمو انتيفيروس — جدار الحماية نشط</string>
+    <string name="vpn_notif_body">يتم حظر الاتصال عن %1$d تطبيق وحماية الشبكة محلياً</string>
+    <string name="vpn_notif_body_zero">الحماية الفورية والجدار الناري قيد التشغيل الدائم</string>
+    <string name="vpn_notif_body_lockdown">وضع الإغلاق الكامل نشط لمنع جميع الاتصالات</string>
+
+    <!-- Auto Scan Notification -->
+    <string name="autoscan_notif_clean_title">اكتمل الفحص التلقائي</string>
+    <string name="autoscan_notif_clean_body">تم فحص %1$d تطبيق — جهازك آمن ولا توجد تهديدات عالية الخطورة.</string>
+    <string name="autoscan_notif_alert_title">تنبيه أمني من الفحص التلقائي</string>
+    <string name="autoscan_notif_alert_body">تم رصد %1$d تطبيق يحتاج لمراجعة أمنية من أصل %2$d تطبيق.</string>
+
+    <!-- Developer Credit Notice -->
+    <string name="developer_credit_notice">هذا التطبيق من برمجة وتطوير المطور محمد الحزمي\nجميع الحقوق محفوظة للمطور 2027</string>
+</resources>

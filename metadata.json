@@ -1,0 +1,6 @@
+{
+  "name": "ريمو انتيفيروس",
+  "description": "تطبيق حماية ومكافحة برمجيات خبيثة لأجهزة أندرويد لفحص التطبيقات والملفات والذاكرة الخارجية، ومراقبة التثبيت الفوري، وجدار حماية محلي دائم مع دعم العربية والإنجليزية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

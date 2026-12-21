@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "UserSecurityProfile": {
+      "title": "UserSecurityProfile",
+      "description": "Per-user cloud-synced security summary and preferences for Remo Antivirus.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this security profile."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the user's account card (1..120 chars)."
+        },
+        "lastSecurityScore": {
+          "type": "integer",
+          "description": "Latest device security score (0..100)."
+        },
+        "lastThreatCount": {
+          "type": "integer",
+          "description": "Number of threats detected in the latest scan (0..10000)."
+        },
+        "lastScanMillis": {
+          "type": "integer",
+          "description": "Epoch millis of the latest local scan (>= 0)."
+        },
+        "masterProtectionEnabled": {
+          "type": "boolean",
+          "description": "Whether master protection is currently enabled."
+        },
+        "appLanguage": {
+          "type": "string",
+          "enum": ["AR", "EN"],
+          "description": "Preferred application language."
+        },
+        "totalSyncedScans": {
+          "type": "integer",
+          "description": "Count of scan summaries synced to the cloud (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "lastSecurityScore",
+        "lastThreatCount",
+        "lastScanMillis",
+        "masterProtectionEnabled",
+        "appLanguage",
+        "totalSyncedScans",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudScanReport": {
+      "title": "CloudScanReport",
+      "description": "Cloud backup summary of a completed antivirus scan (no file contents uploaded).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this scan report."
+        },
+        "scanType": {
+          "type": "string",
+          "enum": ["QUICK", "FULL", "FILE", "STORAGE", "AUTO"],
+          "description": "Category of the antivirus scan."
+        },
+        "securityScore": {
+          "type": "integer",
+          "description": "Resulting security score (0..100)."
+        },
+        "scannedCount": {
+          "type": "integer",
+          "description": "Number of apps or files scanned (0..1000000)."
+        },
+        "threatCount": {
+          "type": "integer",
+          "description": "Number of detected threats (0..10000)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short localized scan summary (0..500 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "scanType",
+        "securityScore",
+        "scannedCount",
+        "threatCount",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSecurityProfile"
+      },
+      "description": "Owner-isolated user security profile and cloud sync summary."
+    },
+    "/users/{userId}/scan_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/CloudScanReport"
+      },
+      "description": "Owner-isolated subcollection of completed antivirus scan summaries."
+    }
+  }
+}
