@@ -11,6 +11,7 @@ data class FirewallLiveState(
     val sessionBlockedPackets: Long = 0L,
     val sessionBlockedBytes: Long = 0L,
     val startedAtMillis: Long = 0L,
+    val lastErrorCode: String? = null,
 )
 
 object FirewallStateBus {
@@ -22,12 +23,14 @@ object FirewallStateBus {
         isLockdownActive: Boolean,
         blockedAppCount: Int,
         startedAtMillis: Long = if (isRunning) _state.value.startedAtMillis.takeIf { it > 0 } ?: System.currentTimeMillis() else 0L,
+        lastErrorCode: String? = null,
     ) {
         _state.value = _state.value.copy(
             isRunning = isRunning,
             isLockdownActive = isLockdownActive,
             blockedAppCount = blockedAppCount,
             startedAtMillis = startedAtMillis,
+            lastErrorCode = lastErrorCode,
             sessionBlockedPackets = if (isRunning) _state.value.sessionBlockedPackets else 0L,
             sessionBlockedBytes = if (isRunning) _state.value.sessionBlockedBytes else 0L,
         )

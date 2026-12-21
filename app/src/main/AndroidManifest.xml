@@ -60,7 +60,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Real local per-app sinkhole & always-on VPN Firewall -->
+        <!-- User-initiated local per-app packet blocking; this service does not forward traffic. -->
         <service
             android:name=".security.firewall.SecurityFirewallVpnService"
             android:exported="false"
@@ -72,7 +72,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Always-on local per-app network firewall and real-time install protection" />
+                android:value="User-initiated local per-app packet blocking using VpnService; no traffic forwarding" />
         </service>
 
         <!-- Real JobScheduler service for periodic automatic security scans -->

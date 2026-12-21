@@ -10,6 +10,7 @@ import com.example.security.engine.FileSecurityScanner
 import com.example.security.engine.HomographTyposquatAnalyzer
 import com.example.security.engine.ThreatSignatureDatabase
 import com.example.security.engine.UrlPhishingAnalyzer
+import com.example.security.firewall.FirewallStateBus
 import com.example.security.model.RiskLevel
 import com.example.ui.auth.EmailAuthResult
 import com.example.ui.auth.isFirebaseConfigured
@@ -40,6 +41,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AuthAndSecurityUnitTest {
+
+    @Test
+    fun `firewall live state exposes failure and clears it on a clean stop`() {
+        FirewallStateBus.updateRunning(false, false, 0, lastErrorCode = "TUNNEL_ESTABLISH_FAILED")
+        assertEquals("TUNNEL_ESTABLISH_FAILED", FirewallStateBus.state.value.lastErrorCode)
+
+        FirewallStateBus.updateRunning(true, false, 1)
+        assertNull(FirewallStateBus.state.value.lastErrorCode)
+        assertTrue(FirewallStateBus.state.value.isRunning)
+
+        FirewallStateBus.updateRunning(false, false, 0)
+        assertFalse(FirewallStateBus.state.value.isRunning)
+    }
 
     @Test
     fun `validateSignUpInputs accepts valid inputs in Arabic and English`() {

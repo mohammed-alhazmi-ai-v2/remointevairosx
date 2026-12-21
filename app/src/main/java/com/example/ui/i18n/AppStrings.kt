@@ -105,11 +105,11 @@ val ArabicStrings = UiStrings(
     toolsSubtitle = "فحص النظام، فاحص الروابط، مدقق الصلاحيات، والحجر الصحي.",
     malwareDbTitle = "قاعدة التوقيعات وفئات البرمجيات الخبيثة",
     updateSignatures = "تحديث القواعد",
-    firewallAlwaysOn = "تشغيل دائم لجدار الحماية",
-    firewallAlwaysOnDesc = "إعادة تشغيل الجدار تلقائياً بعد إعادة تشغيل الجهاز أو إغلاق الواجهة",
+    firewallAlwaysOn = "استعادة خدمة الجدار",
+    firewallAlwaysOnDesc = "يحاول استعادة الخدمة بعد إعادة التشغيل عند بقاء إذن VPN؛ لا يفعّل خيار Always-on في Android",
     systemVpnSettings = "إعدادات VPN الدائم بالنظام",
-    dnsGuard = "درع حظر النطاقات المشبوهة",
-    dnsGuardDesc = "تفعيل إعدادات تصفية DNS محلية صارمة مع الجدار الناري",
+    dnsGuard = "تصفية DNS غير مفعّلة",
+    dnsGuardDesc = "هذه النسخة لا تحلل استعلامات DNS ولا تحجب النطاقات عبر DNS؛ لا تعتمد عليها كحماية",
 )
 
 val EnglishStrings = UiStrings(
@@ -158,11 +158,11 @@ val EnglishStrings = UiStrings(
     toolsSubtitle = "System audit, phishing link checker, permissions & quarantine.",
     malwareDbTitle = "Threat Signatures & Malware Categories",
     updateSignatures = "Refresh Rules",
-    firewallAlwaysOn = "Persistent Always-On Firewall",
-    firewallAlwaysOnDesc = "Automatically restores firewall after reboot or task dismissal",
+    firewallAlwaysOn = "Restore firewall service",
+    firewallAlwaysOnDesc = "Requests restoration after reboot when VPN consent remains; it does not enable Android Always-on VPN",
     systemVpnSettings = "System Always-On VPN Settings",
-    dnsGuard = "DNS Threat Guard",
-    dnsGuardDesc = "Apply strict local DNS filtering mode with the firewall",
+    dnsGuard = "DNS filtering is not active",
+    dnsGuardDesc = "This build does not inspect DNS queries or block domains through DNS; do not rely on it for protection",
 )
 
 val LocalUiStrings = staticCompositionLocalOf { ArabicStrings }

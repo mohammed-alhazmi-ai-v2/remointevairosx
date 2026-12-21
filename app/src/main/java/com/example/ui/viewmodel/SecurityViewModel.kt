@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.net.VpnService
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -719,11 +720,10 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     fun setPersistentFirewallEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setPersistentFirewallEnabled(enabled)
-            if (!enabled && FirewallStateBus.state.value.isRunning) {
-                SecurityFirewallVpnService.stop(app)
-                _statusMessage.value = "تم إيقاف جدار الحماية الدائم (VPN) بنجاح."
-            } else if (enabled) {
-                _statusMessage.value = "تم تفعيل وضع جدار الحماية الدائم — ابدأ التشغيل من شاشة الجدار عند الحاجة."
+            _statusMessage.value = if (enabled) {
+                "حُفظ طلب استعادة الجدار بعد إعادة التشغيل؛ شغّل VPN من شاشة الجدار أولاً واسمح به من Android."
+            } else {
+                "تعطلت استعادة الجدار تلقائياً؛ الجدار الجاري يستمر حتى توقفه من مفتاح التشغيل الرئيسي."
             }
         }
     }
@@ -849,15 +849,18 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.setMasterProtectionEnabled(true)
             repository.setPersistentFirewallEnabled(true)
-            repository.setDnsThreatGuardEnabled(true)
             repository.setFirewallLockdownMode(true)
-            SecurityFirewallVpnService.reload(app)
+            if (VpnService.prepare(app) == null) {
+                SecurityFirewallVpnService.start(app)
+                _statusMessage.value = "تم طلب تشغيل وضع إغلاق الشبكة المحلي؛ تحقق من حالة VPN في شاشة الجدار."
+            } else {
+                _statusMessage.value = "حُفظ الإغلاق الكامل، لكن Android لم يمنح إذن VPN بعد؛ افتح شاشة الجدار ووافق على الطلب."
+            }
             repository.logFirewallEvent(
                 packageName = "PANIC_MODE",
                 appName = "وضع الطوارئ الأقصى (الدرع الكامل)",
                 action = "RULE_ENABLED",
             )
-            _statusMessage.value = "تم تفعيل وضع الطوارئ الأقصى: حظر الشبكة ودرع DNS نشطان."
         }
     }
 

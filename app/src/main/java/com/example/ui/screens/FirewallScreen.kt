@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -95,7 +94,6 @@ fun FirewallScreen(
     onToggleAppRule: (FirewallAppItem, Boolean) -> Unit,
     onToggleLockdown: (Boolean) -> Unit,
     onTogglePersistent: (Boolean) -> Unit,
-    onToggleDnsGuard: (Boolean) -> Unit,
     onClearEvents: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -201,16 +199,18 @@ fun FirewallScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = if (s.isArabic) "جدار الحماية الدائم (VPN)" else "Always-On VPN Firewall",
+                                            text = if (s.isArabic) "جدار حظر التطبيقات المحلي" else "Local App-Blocking VPN",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
                                         )
                                         Text(
-                                            text = if (liveState.isRunning) {
-                                                if (s.isArabic) "نشط بشكل دائم — يحمي الشبكة محلياً" else "Active continuously — local protection"
-                                            } else {
-                                                if (s.isArabic) "متوقف — اضغط تفعيل لتشغيل الجدار الدائم" else "Stopped — tap Enable to protect"
+                                            text = when {
+                                                liveState.lastErrorCode != null -> if (s.isArabic) "تعذر تشغيل VPN: ${liveState.lastErrorCode}" else "VPN failed: ${liveState.lastErrorCode}"
+                                                liveState.isRunning && liveState.isLockdownActive -> if (s.isArabic) "نشط: يسقط حركة التطبيقات عدا تطبيق الحماية" else "Active: discarding app traffic except this app"
+                                                liveState.isRunning && blockedCount > 0 -> if (s.isArabic) "نشط: يحجب اتصالات التطبيقات المحددة فقط" else "Active: blocking selected apps only"
+                                                liveState.isRunning -> if (s.isArabic) "النفق نشط؛ لا توجد تطبيقات محظورة حاليًا" else "Tunnel active; no apps are blocked"
+                                                else -> if (s.isArabic) "متوقف — ابدأ الخدمة ووافق على إذن VPN" else "Stopped — start and approve VPN permission"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color.White.copy(alpha = 0.85f),
@@ -253,7 +253,7 @@ fun FirewallScreen(
                 }
             }
 
-            // Hardening Controls Card (Always-On, DNS Threat Guard, Lockdown, OS Always-On VPN link)
+            // Recovery preference, DNS capability notice, lockdown and Android VPN settings.
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -282,21 +282,14 @@ fun FirewallScreen(
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
                         ) {
-                            Icon(Icons.Rounded.Dns, null, tint = MaterialTheme.colorScheme.primary)
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Text(s.dnsGuard, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(s.dnsGuardDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Switch(
-                                checked = settings.dnsThreatGuardEnabled,
-                                onCheckedChange = onToggleDnsGuard,
-                                modifier = Modifier.testTag("firewall_dns_guard_switch"),
-                            )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
@@ -307,7 +300,7 @@ fun FirewallScreen(
                             Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.error)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("وضع الإغلاق الكامل للشبكة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("يمنع جميع التطبيقات من الاتصال بالإنترنت عند تفعيل الجدار.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("يسقط حركة التطبيقات عدا تطبيق الحماية؛ لا يمررها إلى الإنترنت.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(
                                 checked = settings.firewallLockdownMode,
@@ -472,7 +465,7 @@ private fun eventLabel(event: FirewallEventEntity): String = when (event.action)
     "BLOCKED_PACKET" -> "تم إسقاط اتصال (${formatBytesArabic(event.bytesCount)}) — ${event.appName}"
     "RULE_ENABLED" -> "حظر الاتصال عن ${event.appName}"
     "RULE_DISABLED" -> "السماح بالاتصال لـ ${event.appName}"
-    "VPN_STARTED" -> "تم تشغيل جدار الحماية الدائم"
+    "VPN_STARTED" -> "تم تشغيل نفق حظر التطبيقات المحلي"
     "VPN_STOPPED" -> "تم إيقاف جدار الحماية المحلي"
     else -> event.appName
 }

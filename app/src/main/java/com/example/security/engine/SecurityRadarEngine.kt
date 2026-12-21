@@ -43,8 +43,6 @@ object SecurityRadarEngine {
             base = 55,
             bonuses = listOf(
                 (if (firewallState.isRunning) 25 else 0),
-                (if (settings.dnsThreatGuardEnabled) 10 else 0),
-                (if (settings.persistentFirewallEnabled) 10 else 0),
             ),
             penalties = listOf(
                 if (deviceAudit.any { it.id == "network_state" && it.riskLevel == RiskLevel.WARNING }) 25 else 0
@@ -80,7 +78,7 @@ object SecurityRadarEngine {
                 id = "network",
                 labelAr = "الشبكة",
                 score = netScore,
-                noteAr = if (firewallState.isRunning) "جدار الحماية ودرع DNS يحميان الاتصال" else "شغّل الجدار الناري الدائم لرفع الحماية",
+                noteAr = if (firewallState.isRunning) "نفق محلي يحجب التطبيقات المحددة؛ تصفية DNS غير مفعّلة" else "شغّل جدار حظر التطبيقات المحلي من شاشة الجدار",
             ),
             RadarAxisScore(
                 id = "apps",
@@ -154,7 +152,7 @@ object SecurityRadarEngine {
         sb.appendLine("• درجة الحماية الإجمالية: $securityScore%")
         sb.appendLine("• مؤشر سطح الهجوم: ${report.averageScore}%")
         sb.appendLine("• عدد التطبيقات المفحوصة: $appCount")
-        sb.appendLine("• جدار الحماية الدائم: ${if (firewallActive) "نشط ✅" else "متوقف ⚠️"}")
+        sb.appendLine("• نفق حظر التطبيقات المحلي: ${if (firewallActive) "نشط" else "متوقف"}")
         sb.appendLine("• فخاخ الفدية (Canary): ${canaryStatus.labelAr}")
         sb.appendLine("• تطبيقات بتركيبات صلاحيات حرجة: ${report.toxicComboApps.size}")
         sb.appendLine("• تطبيقات قديمة ذات صلاحيات حساسة: ${report.dormantRiskyApps.size}")

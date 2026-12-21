@@ -124,7 +124,6 @@ fun SettingsScreen(
     onSetNotificationsEnabled: (Boolean) -> Unit,
     onSetManualFileScan: (Boolean) -> Unit,
     onSetPersistentFirewall: (Boolean) -> Unit,
-    onSetDnsThreatGuard: (Boolean) -> Unit,
     onSetWebLinkProtection: (Boolean) -> Unit,
     onSetRansomwareCanary: (Boolean) -> Unit,
     onSetHomographDetector: (Boolean) -> Unit,
@@ -363,8 +362,8 @@ fun SettingsScreen(
 
                         FeatureControlItem(
                             iconResId = R.drawable.img_icon_firewall,
-                            title = if (s.isArabic) "جدار الحماية الدائم (VPN)" else "Persistent VPN Firewall",
-                            subtitle = if (s.isArabic) "حجب التطبيقات المحظورة وإعادة التشغيل التلقائي بالخلفية" else "Block selected apps persistently in background",
+                            title = if (s.isArabic) "استعادة خدمة الجدار بعد إعادة التشغيل" else "Restore firewall after reboot",
+                            subtitle = if (s.isArabic) "يحتاج تشغيل VPN وموافقة Android أولاً؛ لا يفعّل Always-on في النظام" else "Requires VPN to be started and approved first; does not enable Android Always-on",
                             enabled = settings.persistentFirewallEnabled,
                             parentEnabled = settings.masterProtectionEnabled,
                             isArabic = s.isArabic,
@@ -374,17 +373,15 @@ fun SettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        FeatureControlItem(
-                            iconResId = R.drawable.img_icon_firewall,
-                            title = if (s.isArabic) "درع DNS لحجب النطاقات الخبيثة" else "DNS Threat Guard",
-                            subtitle = if (s.isArabic) "منع مواقع التصيد والتعدين والبرمجيات الخبيثة على مستوى الشبكة" else "Block phishing & malware domains system-wide",
-                            enabled = settings.dnsThreatGuardEnabled,
-                            parentEnabled = settings.masterProtectionEnabled,
-                            isArabic = s.isArabic,
-                            testTagPrefix = "settings_dns_guard",
-                            onEnable = { onSetDnsThreatGuard(true) },
-                            onDisable = { onSetDnsThreatGuard(false) },
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                Text(s.dnsGuard, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(s.dnsGuardDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         FeatureControlItem(
@@ -1240,4 +1237,3 @@ private fun CloudAccountCard(
         }
     }
 }
-

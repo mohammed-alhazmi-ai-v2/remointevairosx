@@ -9,6 +9,8 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
@@ -16,6 +18,7 @@ import com.example.SecurityShieldApp
 import com.example.security.receiver.PackageInstallReceiver
 import com.example.security.receiver.StorageMountReceiver
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -24,10 +27,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
-import java.nio.ByteBuffer
 
 /**
- * Persistent always-on local per-app sinkhole VPN Firewall using Android VpnService.
+ * Local per-app sinkhole firewall using Android VpnService; this does not forward traffic.
  * Also dynamically hosts PackageInstallReceiver so Android 8+ reliably delivers
  * newly installed app events for instant real-time scanning.
  */
@@ -36,6 +38,7 @@ class SecurityFirewallVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var vpnInterface: ParcelFileDescriptor? = null
     private var sinkholeJob: Job? = null
+    private var configurationJob: Job? = null
     private var installReceiver: PackageInstallReceiver? = null
     private var storageReceiver: StorageMountReceiver? = null
     private var userRequestedStop = false
@@ -102,58 +105,91 @@ class SecurityFirewallVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> {
                 userRequestedStop = true
+                configurationJob?.cancel()
                 stopFirewall()
-                stopSelf()
+                stopSelfResult(startId)
                 return START_NOT_STICKY
             }
             ACTION_RELOAD, ACTION_START, null -> {
                 userRequestedStop = false
+                if (!promoteToForeground()) {
+                    stopSelfResult(startId)
+                    return START_NOT_STICKY
+                }
+                if (VpnService.prepare(this) != null) {
+                    FirewallStateBus.updateRunning(false, false, 0, lastErrorCode = "VPN_PERMISSION_REQUIRED")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelfResult(startId)
+                    return START_NOT_STICKY
+                }
                 startOrReloadFirewall()
             }
+            else -> return START_NOT_STICKY
         }
         return START_STICKY
     }
 
+    private fun promoteToForeground(): Boolean = try {
+        val notification = buildNotification(blockedCount = 0, lockdown = false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        true
+    } catch (error: Exception) {
+        Log.e(TAG, "Could not promote firewall service to foreground", error)
+        FirewallStateBus.updateRunning(false, false, 0, lastErrorCode = "FOREGROUND_START_FAILED")
+        false
+    }
+
     private fun startOrReloadFirewall() {
         val app = application as SecurityShieldApp
-        serviceScope.launch {
-            val blockedPackages = app.repository.getBlockedPackagesSnapshot()
-                .filter { it != packageName }
-            val settings = app.repository.settingsFlow.first()
-            val lockdown = settings.firewallLockdownMode
-            val dnsGuard = settings.dnsThreatGuardEnabled
-
-            val notif = buildNotification(
-                blockedCount = blockedPackages.size,
-                lockdown = lockdown,
-            )
-
+        configurationJob?.cancel()
+        configurationJob = serviceScope.launch {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
+                val blockedPackages = app.repository.getBlockedPackagesSnapshot()
+                    .filter { it != packageName }
+                val settings = app.repository.settingsFlow.first()
+                val lockdown = settings.firewallLockdownMode
+                val wasRunning = FirewallStateBus.state.value.isRunning
+                val established = rebuildTunnel(blockedPackages, lockdown)
+                FirewallStateBus.updateRunning(
+                    isRunning = established,
+                    isLockdownActive = established && lockdown,
+                    blockedAppCount = if (established) blockedPackages.size else 0,
+                    lastErrorCode = if (established) null else "TUNNEL_ESTABLISH_FAILED",
+                )
+                try {
+                    NotificationManagerCompat.from(this@SecurityFirewallVpnService).notify(
                         NOTIFICATION_ID,
-                        notif,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                        buildNotification(blockedPackages.size, lockdown),
                     )
-                } else {
-                    startForeground(NOTIFICATION_ID, notif)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Could not refresh firewall notification", error)
                 }
-            } catch (_: Exception) {
-            }
-
-            rebuildTunnel(blockedPackages, lockdown, dnsGuard)
-
-            val wasRunning = FirewallStateBus.state.value.isRunning
-            FirewallStateBus.updateRunning(
-                isRunning = vpnInterface != null,
-                isLockdownActive = lockdown,
-                blockedAppCount = blockedPackages.size,
-            )
-            if (!wasRunning && vpnInterface != null) {
-                app.repository.logFirewallEvent(
-                    packageName = packageName,
-                    appName = getString(R.string.app_name),
-                    action = "VPN_STARTED",
+                if (!wasRunning && established) {
+                    app.repository.logFirewallEvent(
+                        packageName = packageName,
+                        appName = getString(R.string.app_name),
+                        action = "VPN_STARTED",
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Firewall configuration failed", error)
+                val current = FirewallStateBus.state.value
+                FirewallStateBus.updateRunning(
+                    isRunning = current.isRunning,
+                    isLockdownActive = current.isLockdownActive,
+                    blockedAppCount = current.blockedAppCount,
+                    startedAtMillis = current.startedAtMillis,
+                    lastErrorCode = "CONFIGURATION_FAILED",
                 )
             }
         }
@@ -162,8 +198,7 @@ class SecurityFirewallVpnService : VpnService() {
     private fun rebuildTunnel(
         blockedPackages: List<String>,
         lockdown: Boolean,
-        dnsGuard: Boolean,
-    ) {
+    ): Boolean {
         sinkholeJob?.cancel()
         try {
             vpnInterface?.close()
@@ -176,15 +211,6 @@ class SecurityFirewallVpnService : VpnService() {
             .addAddress("10.8.0.2", 32)
             .addAddress("fd00:1:fd00::2", 128)
             .setMtu(1500)
-
-        if (dnsGuard) {
-            try {
-                // Security-filtering DNS (blocks known malware domains on routed interfaces)
-                builder.addDnsServer("1.1.1.2")
-                builder.addDnsServer("1.0.0.2")
-            } catch (_: Exception) {
-            }
-        }
 
         var routeCount = 0
         when {
@@ -219,22 +245,24 @@ class SecurityFirewallVpnService : VpnService() {
 
         val pfd = try {
             builder.establish()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not establish VPN tunnel", error)
             null
-        } ?: return
+        } ?: return false
 
         vpnInterface = pfd
         val app = application as SecurityShieldApp
 
         sinkholeJob = serviceScope.launch {
-            val buffer = ByteBuffer.allocate(32767)
+            val buffer = ByteArray(32767)
             var pendingPackets = 0L
             var pendingBytes = 0L
             var lastFlushTime = System.currentTimeMillis()
+            var unexpectedTermination = false
             try {
                 FileInputStream(pfd.fileDescriptor).use { input ->
                     while (isActive) {
-                        val length = input.read(buffer.array())
+                        val length = input.read(buffer)
                         if (length > 0) {
                             FirewallStateBus.recordDroppedPacket(length.toLong())
                             pendingPackets++
@@ -252,24 +280,45 @@ class SecurityFirewallVpnService : VpnService() {
                                 pendingBytes = 0L
                                 lastFlushTime = now
                             }
-                            buffer.clear()
                         } else if (length < 0) {
+                            unexpectedTermination = true
                             break
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                unexpectedTermination = true
+                Log.e(TAG, "Firewall tunnel read failed", error)
             } finally {
                 if (pendingPackets > 0L) {
                     serviceScope.launch {
                         app.repository.addBlockedTraffic(pendingPackets, pendingBytes)
                     }
                 }
+                if (unexpectedTermination && isActive) {
+                    serviceScope.launch(Dispatchers.Main) {
+                        if (vpnInterface === pfd) {
+                            try {
+                                pfd.close()
+                            } catch (error: Exception) {
+                                Log.w(TAG, "Could not close failed VPN tunnel", error)
+                            }
+                            vpnInterface = null
+                            FirewallStateBus.updateRunning(false, false, 0, lastErrorCode = "TUNNEL_IO_FAILED")
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
             }
         }
+        return true
     }
 
     private fun stopFirewall() {
+        configurationJob?.cancel()
         sinkholeJob?.cancel()
         try {
             vpnInterface?.close()
@@ -280,6 +329,7 @@ class SecurityFirewallVpnService : VpnService() {
             isRunning = false,
             isLockdownActive = false,
             blockedAppCount = 0,
+            lastErrorCode = null,
         )
         val app = application as SecurityShieldApp
         serviceScope.launch {
@@ -325,7 +375,7 @@ class SecurityFirewallVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val bodyText = when {
+        val bodyText = FirewallStateBus.state.value.lastErrorCode?.let { "تعذر تشغيل VPN ($it)" } ?: when {
             lockdown -> getString(R.string.vpn_notif_body_lockdown)
             blockedCount > 0 -> getString(R.string.vpn_notif_body, blockedCount)
             else -> getString(R.string.vpn_notif_body_zero)
@@ -353,12 +403,14 @@ class SecurityFirewallVpnService : VpnService() {
     override fun onDestroy() {
         unregisterDynamicInstallReceiver()
         unregisterDynamicStorageReceiver()
+        configurationJob?.cancel()
         sinkholeJob?.cancel()
         try {
             vpnInterface?.close()
         } catch (_: Exception) {
         }
-        FirewallStateBus.updateRunning(false, false, 0)
+        val lastErrorCode = FirewallStateBus.state.value.lastErrorCode
+        FirewallStateBus.updateRunning(false, false, 0, lastErrorCode = lastErrorCode)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -368,6 +420,7 @@ class SecurityFirewallVpnService : VpnService() {
         const val ACTION_STOP = "com.example.security.firewall.STOP"
         const val ACTION_RELOAD = "com.example.security.firewall.RELOAD"
         private const val NOTIFICATION_ID = 4001
+        private const val TAG = "SecurityFirewallVPN"
 
         fun start(context: Context) {
             val intent = Intent(context, SecurityFirewallVpnService::class.java).apply {

@@ -529,7 +529,6 @@ private fun SecurityShieldRoot(
                         onToggleAppRule = { app, blocked -> viewModel.toggleFirewallRule(app, blocked) },
                         onToggleLockdown = { viewModel.toggleFirewallLockdown(it) },
                         onTogglePersistent = { viewModel.setPersistentFirewallEnabled(it) },
-                        onToggleDnsGuard = { viewModel.setDnsThreatGuardEnabled(it) },
                         onClearEvents = { viewModel.clearFirewallEvents() },
                         modifier = Modifier.weight(1f),
                     )
@@ -602,7 +601,6 @@ private fun SecurityShieldRoot(
                         onSetNotificationsEnabled = { viewModel.setNotificationsEnabled(it) },
                         onSetManualFileScan = { viewModel.setManualFileScanEnabled(it) },
                         onSetPersistentFirewall = { viewModel.setPersistentFirewallEnabled(it) },
-                        onSetDnsThreatGuard = { viewModel.setDnsThreatGuardEnabled(it) },
                         onSetWebLinkProtection = { viewModel.setWebLinkProtectionEnabled(it) },
                         onSetRansomwareCanary = { viewModel.setRansomwareCanaryEnabled(it) },
                         onSetHomographDetector = { viewModel.setHomographDetectorEnabled(it) },

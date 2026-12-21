@@ -267,7 +267,7 @@ private fun ToolsOverview(
                             color = MaterialTheme.colorScheme.error,
                         )
                         Text(
-                            text = if (s.isArabic) "تفعيل الإغلاق الكامل ودرع DNS والحماية الدائمة بضغطة واحدة." else "Enable full lockdown, DNS guard & always-on shield in one tap.",
+                            text = if (s.isArabic) "يحفظ وضع إغلاق الشبكة المحلي؛ يحتاج VPN إلى موافقة Android، ولا يفعّل تصفية DNS." else "Enables local network lockdown; Android VPN approval is required and DNS filtering is not active.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

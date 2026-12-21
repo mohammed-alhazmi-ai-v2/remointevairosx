@@ -21,9 +21,9 @@
 
     <!-- VPN Notification -->
     <string name="vpn_notif_title">ريمو انتيفيروس — جدار الحماية نشط</string>
-    <string name="vpn_notif_body">يتم حظر الاتصال عن %1$d تطبيق وحماية الشبكة محلياً</string>
-    <string name="vpn_notif_body_zero">الحماية الفورية والجدار الناري قيد التشغيل الدائم</string>
-    <string name="vpn_notif_body_lockdown">وضع الإغلاق الكامل نشط لمنع جميع الاتصالات</string>
+    <string name="vpn_notif_body">يتم إسقاط حركة %1$d تطبيق محدد عبر نفق محلي</string>
+    <string name="vpn_notif_body_zero">خدمة حظر التطبيقات المحلية نشطة؛ لا توجد تطبيقات محظورة</string>
+    <string name="vpn_notif_body_lockdown">وضع الإغلاق المحلي يسقط حركة الشبكة للتطبيقات عدا تطبيق الحماية</string>
 
     <!-- Auto Scan Notification -->
     <string name="autoscan_notif_clean_title">اكتمل الفحص التلقائي</string>

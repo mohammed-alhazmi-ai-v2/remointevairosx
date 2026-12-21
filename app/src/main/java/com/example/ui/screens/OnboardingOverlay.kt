@@ -80,12 +80,12 @@ private val onboardingPages = listOf(
     ),
     OnboardingPage(
         icon = Icons.Rounded.Shield,
-        titleAr = "جدار حماية دائم وتصفية الويب",
-        bodyAr = "جدار ناري محلي يعمل بتقنية VPN للتحكم في اتصال كل تطبيق بالإنترنت وحظر النطاقات الضارة (DNS)، إلى جانب فحص روابط الويب قبل فتحها لحمايتك من التصيّد.",
-        highlightAr = "تحكم كامل بالتطبيقات والشبكة",
-        titleEn = "Always-On Firewall & Safe Web",
-        bodyEn = "Local VPN firewall controls internet access per app, blocks malicious DNS domains, and inspects web links before opening to protect against phishing.",
-        highlightEn = "Per-app control & DNS guard",
+        titleAr = "حظر محلي للتطبيقات وفحص الويب",
+        bodyAr = "يستخدم الجدار VPN محليًا لتوجيه التطبيقات المحظورة إلى نفق يسقط حزمها؛ لا يمرر الإنترنت ولا يحلل DNS. كما يمكن فحص روابط الويب قبل فتحها للمساعدة على اكتشاف التصيّد.",
+        highlightAr = "حظر تطبيقات محددة + فحص الروابط",
+        titleEn = "Local App Blocking & Link Checks",
+        bodyEn = "The local VPN sends selected apps' packets to a sinkhole and discards them; it does not forward internet traffic or inspect DNS. Web links can also be checked before opening to help detect phishing.",
+        highlightEn = "Selected-app blocking + link checks",
     ),
     OnboardingPage(
         icon = Icons.Rounded.Security,
