@@ -52,6 +52,7 @@ data class FileScanResult(
     val verdictDetailAr: String,
     val findings: List<RiskFinding>,
     val sourceUri: String? = null,
+    val scanLimitsNoteAr: String? = null,
 )
 
 data class DeviceAuditItem(

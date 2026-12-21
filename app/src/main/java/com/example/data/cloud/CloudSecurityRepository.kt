@@ -12,15 +12,18 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 private val ALLOWED_LANGUAGES = setOf("AR", "EN")
 private val ALLOWED_SCAN_TYPES = setOf("QUICK", "FULL", "FILE", "STORAGE", "AUTO")
+private const val FIRESTORE_WRITE_TIMEOUT_MS = 15_000L
 
 class CloudSecurityRepository(
     private val db: FirebaseFirestore,
@@ -118,37 +121,44 @@ class CloudSecurityRepository(
             val safeLang = appLanguage.uppercase().takeIf { it in ALLOWED_LANGUAGES } ?: "AR"
             val safeTotalScans = totalSyncedScans.coerceIn(0L, 1_000_000L)
 
-            val existingSnap = docRef.get().await()
-            if (existingSnap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "displayName" to safeName,
-                        "lastSecurityScore" to safeScore,
-                        "lastThreatCount" to safeThreats,
-                        "lastScanMillis" to safeScanMillis,
-                        "masterProtectionEnabled" to masterProtectionEnabled,
-                        "appLanguage" to safeLang,
-                        "totalSyncedScans" to safeTotalScans,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
-            } else {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "displayName" to safeName,
-                        "lastSecurityScore" to safeScore,
-                        "lastThreatCount" to safeThreats,
-                        "lastScanMillis" to safeScanMillis,
-                        "masterProtectionEnabled" to masterProtectionEnabled,
-                        "appLanguage" to safeLang,
-                        "totalSyncedScans" to safeTotalScans,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                val existingSnap = docRef.get().await()
+                if (existingSnap.exists()) {
+                    docRef.update(
+                        mapOf(
+                            "displayName" to safeName,
+                            "lastSecurityScore" to safeScore,
+                            "lastThreatCount" to safeThreats,
+                            "lastScanMillis" to safeScanMillis,
+                            "masterProtectionEnabled" to masterProtectionEnabled,
+                            "appLanguage" to safeLang,
+                            "totalSyncedScans" to safeTotalScans,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "displayName" to safeName,
+                            "lastSecurityScore" to safeScore,
+                            "lastThreatCount" to safeThreats,
+                            "lastScanMillis" to safeScanMillis,
+                            "masterProtectionEnabled" to masterProtectionEnabled,
+                            "appLanguage" to safeLang,
+                            "totalSyncedScans" to safeTotalScans,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(
+                IllegalStateException("انتهت مهلة تأكيد المزامنة من السحابة — بياناتك المحلية محفوظة ولن يتم ادعاء مزامنة كاذبة.")
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -176,19 +186,26 @@ class CloudSecurityRepository(
                 else -> scanType.uppercase().takeIf { it in ALLOWED_SCAN_TYPES } ?: "QUICK"
             }
 
-            docRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "scanType" to normalizedType,
-                    "securityScore" to securityScore.coerceIn(0, 100).toLong(),
-                    "scannedCount" to scannedCount.coerceIn(0, 1_000_000).toLong(),
-                    "threatCount" to threatCount.coerceIn(0, 10_000).toLong(),
-                    "summary" to summary.trim().take(500),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "scanType" to normalizedType,
+                        "securityScore" to securityScore.coerceIn(0, 100).toLong(),
+                        "scannedCount" to scannedCount.coerceIn(0, 1_000_000).toLong(),
+                        "threatCount" to threatCount.coerceIn(0, 10_000).toLong(),
+                        "summary" to summary.trim().take(500),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(
+                IllegalStateException("انتهت مهلة رفع التقرير للسحابة — تم الاحتفاظ بالسجل محلياً.")
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -205,8 +222,13 @@ class CloudSecurityRepository(
             val docRef = db.collection("users").document(uid)
                 .collection("scan_reports").document(reportId)
             docPath = docRef.path
-            docRef.delete().await()
+            withTimeout(FIRESTORE_WRITE_TIMEOUT_MS) {
+                docRef.delete().await()
+            }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(IllegalStateException("انتهت مهلة حذف التقرير من السحابة."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

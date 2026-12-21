@@ -90,7 +90,8 @@ private enum class AuthStep {
 @Composable
 fun AuthScreen(
     isArabic: Boolean,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (String?) -> Unit,
+    onEmailAuthBusyChange: (Boolean) -> Unit = {},
     onContinueOffline: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,7 +118,7 @@ fun AuthScreen(
             credentialManager = credentialManager,
             onAuthSuccess = {
                 isCheckingAuto = false
-                onAuthSuccess()
+                onAuthSuccess(null)
             },
             onUnauthenticated = {
                 isCheckingAuto = false
@@ -134,7 +135,7 @@ fun AuthScreen(
             credentialManager = credentialManager,
             onAuthSuccess = {
                 isLoading = false
-                onAuthSuccess()
+                onAuthSuccess(null)
             },
             onAuthError = { msg ->
                 isLoading = false
@@ -178,6 +179,7 @@ fun AuthScreen(
                         AuthLandingContent(
                             isArabic = isArabic,
                             isOnline = isOnline,
+                            firebaseReady = firebaseReady,
                             isLoading = isLoading,
                             isCheckingAuto = isCheckingAuto,
                             errorMessage = errorMessage,
@@ -208,6 +210,7 @@ fun AuthScreen(
                                 errorMessage = null
                                 currentStep = AuthStep.SIGN_IN
                             },
+                            onEmailAuthBusyChange = onEmailAuthBusyChange,
                             onEmailAuthSuccess = onAuthSuccess,
                             onGoogleSignIn = startGoogleSignIn,
                         )
@@ -227,6 +230,7 @@ fun AuthScreen(
                                 errorMessage = null
                                 currentStep = AuthStep.SIGN_UP
                             },
+                            onEmailAuthBusyChange = onEmailAuthBusyChange,
                             onEmailAuthSuccess = onAuthSuccess,
                             onGoogleSignIn = startGoogleSignIn,
                         )
@@ -241,6 +245,7 @@ fun AuthScreen(
 private fun AuthLandingContent(
     isArabic: Boolean,
     isOnline: Boolean,
+    firebaseReady: Boolean,
     isLoading: Boolean,
     isCheckingAuto: Boolean,
     errorMessage: String?,
@@ -319,6 +324,20 @@ private fun AuthLandingContent(
     }
 
     Spacer(modifier = Modifier.height(20.dp))
+
+    if (!firebaseReady) {
+        AuthNoticeCard(
+            message = if (isArabic) {
+                "إعداد Firebase السحابي غير مضاف في هذه النسخة (app/google-services.json مفقود). لن يتم تسجيل الدخول سحابياً، ويمكنك استخدام وضع الحماية المحلية بالكامل."
+            } else {
+                "Firebase cloud config (app/google-services.json) is missing in this build. Cloud login is disabled; Local Offline Protection remains fully active."
+            },
+            showConsoleButton = false,
+            isArabic = isArabic,
+            onOpenConsole = {},
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+    }
 
     if (errorMessage != null) {
         AuthErrorBanner(message = errorMessage)

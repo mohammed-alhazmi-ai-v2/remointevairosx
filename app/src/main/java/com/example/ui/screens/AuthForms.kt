@@ -74,7 +74,8 @@ internal fun SignUpFormContent(
     googleErrorMessage: String?,
     onBack: () -> Unit,
     onSwitchToSignIn: () -> Unit,
-    onEmailAuthSuccess: () -> Unit,
+    onEmailAuthBusyChange: (Boolean) -> Unit,
+    onEmailAuthSuccess: (String?) -> Unit,
     onGoogleSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -270,24 +271,31 @@ internal fun SignUpFormContent(
                     providerDisabledMessage = null
                     profileWarning = null
                     isSubmitting = true
+                    onEmailAuthBusyChange(true)
                     scope.launch {
-                        val result = signUpWithEmailPassword(
-                            context = context,
-                            username = username,
-                            email = email,
-                            password = password,
-                            isArabic = isArabic,
-                        )
-                        isSubmitting = false
+                        val result = try {
+                            signUpWithEmailPassword(
+                                context = context,
+                                username = username,
+                                email = email,
+                                password = password,
+                                isArabic = isArabic,
+                            )
+                        } finally {
+                            isSubmitting = false
+                        }
                         when (result) {
                             is EmailAuthResult.Success -> {
                                 profileWarning = result.displayNameWarning
-                                onEmailAuthSuccess()
+                                onEmailAuthBusyChange(false)
+                                onEmailAuthSuccess(result.displayNameWarning)
                             }
                             is EmailAuthResult.ProviderNotEnabled -> {
+                                onEmailAuthBusyChange(false)
                                 providerDisabledMessage = result.message
                             }
                             is EmailAuthResult.Error -> {
+                                onEmailAuthBusyChange(false)
                                 errorMessage = result.message
                             }
                         }
@@ -372,7 +380,8 @@ internal fun SignInFormContent(
     googleErrorMessage: String?,
     onBack: () -> Unit,
     onSwitchToSignUp: () -> Unit,
-    onEmailAuthSuccess: () -> Unit,
+    onEmailAuthBusyChange: (Boolean) -> Unit,
+    onEmailAuthSuccess: (String?) -> Unit,
     onGoogleSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -497,20 +506,29 @@ internal fun SignInFormContent(
                     errorMessage = null
                     providerDisabledMessage = null
                     isSubmitting = true
+                    onEmailAuthBusyChange(true)
                     scope.launch {
-                        val result = signInWithEmailPassword(
-                            context = context,
-                            email = email,
-                            password = password,
-                            isArabic = isArabic,
-                        )
-                        isSubmitting = false
+                        val result = try {
+                            signInWithEmailPassword(
+                                context = context,
+                                email = email,
+                                password = password,
+                                isArabic = isArabic,
+                            )
+                        } finally {
+                            isSubmitting = false
+                        }
                         when (result) {
-                            is EmailAuthResult.Success -> onEmailAuthSuccess()
+                            is EmailAuthResult.Success -> {
+                                onEmailAuthBusyChange(false)
+                                onEmailAuthSuccess(null)
+                            }
                             is EmailAuthResult.ProviderNotEnabled -> {
+                                onEmailAuthBusyChange(false)
                                 providerDisabledMessage = result.message
                             }
                             is EmailAuthResult.Error -> {
+                                onEmailAuthBusyChange(false)
                                 errorMessage = result.message
                             }
                         }
@@ -644,7 +662,7 @@ private fun OrDivider(isArabic: Boolean) {
 }
 
 @Composable
-private fun AuthNoticeCard(
+internal fun AuthNoticeCard(
     message: String,
     showConsoleButton: Boolean,
     isArabic: Boolean,

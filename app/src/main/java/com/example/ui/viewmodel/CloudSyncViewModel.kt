@@ -72,8 +72,18 @@ class CloudSyncViewModel(
         settings: SecuritySettings,
         securityScore: Int,
         latestRecord: ScanRecordEntity?,
+        isOnline: Boolean = true,
     ) {
         if (_isSyncing.value) return
+        val isArabic = settings.appLanguage.name == "AR"
+        if (!isOnline) {
+            _syncMessage.value = if (isArabic) {
+                "لا يوجد اتصال بالإنترنت حالياً — تم حفظ بياناتك محلياً ولن تُزامَن إلا عند عودة الشبكة."
+            } else {
+                "Currently offline — local data stays saved on-device; cloud sync requires an active connection."
+            }
+            return
+        }
         viewModelScope.launch {
             _isSyncing.value = true
             _syncMessage.value = null
@@ -107,14 +117,14 @@ class CloudSyncViewModel(
 
             _isSyncing.value = false
             _syncMessage.value = if (profileResult.isSuccess && reportResult.isSuccess) {
-                if (settings.appLanguage.name == "AR") {
+                if (isArabic) {
                     "تمت مزامنة حالة الحماية والتقرير مع السحابة بنجاح"
                 } else {
                     "Security status & report synced to cloud"
                 }
             } else {
                 val err = profileResult.exceptionOrNull() ?: reportResult.exceptionOrNull()
-                err?.localizedMessage ?: "تعذرت المزامنة مع السحابة"
+                formatCloudError(err, isArabic = isArabic)
             }
         }
     }
@@ -123,13 +133,27 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             val result = repository.deleteScanReport(reportId)
             if (result.isFailure) {
-                _syncMessage.value = result.exceptionOrNull()?.localizedMessage ?: "تعذر حذف التقرير"
+                _syncMessage.value = formatCloudError(result.exceptionOrNull(), isArabic = true)
             }
         }
     }
 
     fun clearSyncMessage() {
         _syncMessage.value = null
+    }
+
+    private fun formatCloudError(err: Throwable?, isArabic: Boolean): String {
+        val code = (err as? FirebaseFirestoreException)?.code
+        return when (code) {
+            FirebaseFirestoreException.Code.UNAVAILABLE ->
+                if (isArabic) "تعذر الوصول لخادم Firestore حالياً — بياناتك المحلية محفوظة."
+                else "Firestore is currently unavailable — local data remains safe."
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                if (isArabic) "تم رفض الصلاحية في قواعد Firestore لهذا الحساب."
+                else "Firestore permission denied for this account."
+            else -> err?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: if (isArabic) "تعذرت المزامنة مع السحابة" else "Cloud sync failed"
+        }
     }
 
     private companion object {

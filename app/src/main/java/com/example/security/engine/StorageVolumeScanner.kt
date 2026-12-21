@@ -29,6 +29,8 @@ data class FolderScanProgress(
     val warningsFound: Int = 0,
     val folderLabel: String = "",
     val flaggedResults: List<FileScanResult> = emptyList(),
+    val limitReached: Boolean = false,
+    val skippedUnreadableCount: Int = 0,
 )
 
 /**
@@ -104,6 +106,8 @@ class StorageVolumeScanner(private val context: Context) {
         var scanned = 0
         var threats = 0
         var warnings = 0
+        var skippedUnreadable = 0
+        var limitReached = false
         val flagged = mutableListOf<FileScanResult>()
         val folderName = rootDocId.substringAfterLast(":").ifBlank { "المجلد المحدد" }
 
@@ -130,7 +134,11 @@ class StorageVolumeScanner(private val context: Context) {
                     val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
-                    while (cursor.moveToNext() && scanned < maxFiles) {
+                    while (cursor.moveToNext()) {
+                        if (scanned >= maxFiles) {
+                            limitReached = true
+                            break
+                        }
                         val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "file" else "file"
                         val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) ?: "" else ""
@@ -149,6 +157,7 @@ class StorageVolumeScanner(private val context: Context) {
                                     warningsFound = warnings,
                                     folderLabel = folderName,
                                     flaggedResults = flagged.toList(),
+                                    skippedUnreadableCount = skippedUnreadable,
                                 )
                             )
                             try {
@@ -165,12 +174,17 @@ class StorageVolumeScanner(private val context: Context) {
                                     RiskLevel.SAFE -> Unit
                                 }
                             } catch (_: Exception) {
+                                skippedUnreadable++
                             }
                         }
                     }
                 }
             } catch (_: Exception) {
+                skippedUnreadable++
             }
+        }
+        if (scanned >= maxFiles && queue.isNotEmpty()) {
+            limitReached = true
         }
 
         val finalState = FolderScanProgress(
@@ -181,6 +195,8 @@ class StorageVolumeScanner(private val context: Context) {
             warningsFound = warnings,
             folderLabel = folderName,
             flaggedResults = flagged.toList(),
+            limitReached = limitReached,
+            skippedUnreadableCount = skippedUnreadable,
         )
         onProgress(finalState)
         finalState

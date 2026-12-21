@@ -94,6 +94,7 @@ import com.example.data.local.SecuritySettings
 import com.example.data.local.ThemeMode
 import com.example.security.engine.ThreatSignatureDatabase
 import com.example.security.notification.ThreatAlertNotifier
+import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.components.FeatureEnableDisableRow
 import com.example.ui.components.FeatureIconArt
 import com.example.ui.components.formatArabicDateTime
@@ -993,6 +994,8 @@ private fun CloudAccountCard(
     onSignOut: () -> Unit,
 ) {
     var showReports by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1042,17 +1045,29 @@ private fun CloudAccountCard(
 
             if (isOfflineLocalMode) {
                 Text(
-                    text = if (isOnline) {
-                        if (isArabic) "الإنترنت متاح الآن — يمكنك تسجيل الدخول لمزامنة تقاريرك سحابياً." else "Internet available — sign in to sync your reports."
-                    } else {
-                        if (isArabic) "وضع عدم الاتصال نشط — جميع ميزات الفحص والحذف والجدار الناري تعمل بكفاءة كاملة." else "Offline mode active — all scanning, deletion & firewall features are ready."
+                    text = when {
+                        !firebaseReady -> if (isArabic) {
+                            "إعداد السحابة (google-services.json) غير متوفر في هذه النسخة — وضع الحماية المحلية يعمل بالكامل دون اتصال."
+                        } else {
+                            "Firebase cloud config (google-services.json) is not present in this build — local protection works completely offline."
+                        }
+                        isOnline -> if (isArabic) {
+                            "الإنترنت متاح الآن — يمكنك تسجيل الدخول لمزامنة تقاريرك سحابياً."
+                        } else {
+                            "Internet available — sign in to sync your reports."
+                        }
+                        else -> if (isArabic) {
+                            "وضع عدم الاتصال نشط — جميع ميزات الفحص والحذف والجدار الناري تعمل بكفاءة كاملة."
+                        } else {
+                            "Offline mode active — all scanning, deletion & firewall features are ready."
+                        }
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (firebaseReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 )
                 Button(
                     onClick = onRequestSignIn,
-                    enabled = isOnline,
+                    enabled = isOnline && firebaseReady,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -1062,10 +1077,10 @@ private fun CloudAccountCard(
                     Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(
-                        if (isOnline) {
-                            if (isArabic) "تسجيل الدخول لتفعيل المزامنة" else "Sign In for Cloud Sync"
-                        } else {
-                            if (isArabic) "المزامنة متاحة عند الاتصال بالإنترنت" else "Sync Available When Online"
+                        when {
+                            !firebaseReady -> if (isArabic) "السحابة غير مهيأة في هذه النسخة" else "Cloud Not Configured"
+                            isOnline -> if (isArabic) "تسجيل الدخول لتفعيل المزامنة" else "Sign In for Cloud Sync"
+                            else -> if (isArabic) "المزامنة متاحة عند الاتصال بالإنترنت" else "Sync Available When Online"
                         },
                     )
                 }

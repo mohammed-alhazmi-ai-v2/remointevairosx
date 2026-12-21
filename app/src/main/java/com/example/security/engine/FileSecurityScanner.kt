@@ -73,10 +73,13 @@ class FileSecurityScanner(private val context: Context) {
         val isZipLike = sample.size >= 4 &&
             sample[0] == 0x50.toByte() && sample[1] == 0x4B.toByte() &&
             sample[2] == 0x03.toByte() && sample[3] == 0x04.toByte()
-        val embeddedPayloads = if (isZipLike && sizeBytes <= 40L * 1024L * 1024L) {
-            inspectEmbeddedArchivePayloads(uri, fileName)
-        } else {
-            emptyList()
+        val archiveAudit = when {
+            !isZipLike -> ArchiveAuditOutcome(emptyList(), null)
+            sizeBytes > MAX_ARCHIVE_INSPECT_BYTES -> ArchiveAuditOutcome(
+                payloads = emptyList(),
+                limitNote = "تم حساب SHA-256 وMD5 للملف كاملاً، وتُستثنى الأرشيفات الأكبر من 40 MB من فك الفحص الداخلي للمحتويات.",
+            )
+            else -> inspectEmbeddedArchivePayloads(uri, fileName)
         }
 
         evaluateAnalysis(
@@ -89,19 +92,27 @@ class FileSecurityScanner(private val context: Context) {
             detectedType = fileType,
             entropy = entropy,
             sourceUri = uri.toString(),
-            embeddedPayloads = embeddedPayloads,
+            embeddedPayloads = archiveAudit.payloads,
+            archiveLimitNote = archiveAudit.limitNote,
         )
     }
 
-    private fun inspectEmbeddedArchivePayloads(uri: Uri, fileName: String): List<String> {
+    private data class ArchiveAuditOutcome(
+        val payloads: List<String>,
+        val limitNote: String?,
+    )
+
+    private fun inspectEmbeddedArchivePayloads(uri: Uri, fileName: String): ArchiveAuditOutcome {
         val found = mutableListOf<String>()
         val isApk = fileName.lowercase().endsWith(".apk")
+        var entryCapReached = false
+        var readFailed = false
         try {
             context.contentResolver.openInputStream(uri)?.use { raw ->
                 ZipInputStream(raw.buffered(16 * 1024)).use { zip ->
                     var entry = zip.nextEntry
                     var checked = 0
-                    while (entry != null && checked < 600) {
+                    while (entry != null && checked < MAX_ARCHIVE_ENTRIES) {
                         val name = entry.name.lowercase()
                         checked++
                         if (!entry.isDirectory) {
@@ -119,11 +130,25 @@ class FileSecurityScanner(private val context: Context) {
                         zip.closeEntry()
                         entry = zip.nextEntry
                     }
+                    if (entry != null && checked >= MAX_ARCHIVE_ENTRIES) {
+                        entryCapReached = true
+                    }
                 }
             }
         } catch (_: Exception) {
+            readFailed = true
         }
-        return found.distinct()
+        val note = when {
+            readFailed -> "تم فحص البصمات الرقمية الكاملة SHA-256/MD5، لكن تعذر إكمال فك الأرشيف الداخلي (قد يكون محمياً أو تالفاً)."
+            entryCapReached -> "تم فحص أول $MAX_ARCHIVE_ENTRIES مدخل داخل الأرشيف فقط إلى جانب SHA-256/MD5 الكامل."
+            else -> "يشمل الفحص: بصمة SHA-256/MD5 كاملة + فحص المحتوى (أول 64 KB) + العشوائية (512 KB) + أول $MAX_ARCHIVE_ENTRIES مدخل داخل الأرشيف."
+        }
+        return ArchiveAuditOutcome(found.distinct(), note)
+    }
+
+    private companion object {
+        const val MAX_ARCHIVE_INSPECT_BYTES = 40L * 1024L * 1024L
+        const val MAX_ARCHIVE_ENTRIES = 600
     }
 
     /**
@@ -186,6 +211,7 @@ class FileSecurityScanner(private val context: Context) {
         entropy: Double,
         sourceUri: String?,
         embeddedPayloads: List<String> = emptyList(),
+        archiveLimitNote: String? = null,
     ): FileScanResult {
         val findings = mutableListOf<RiskFinding>()
         var level = RiskLevel.SAFE
@@ -384,6 +410,8 @@ class FileSecurityScanner(private val context: Context) {
                 "لم يتم العثور على بصمات تهديد أو ترويسات تنفيذية مموهة."
         }
 
+        val scopeNote = archiveLimitNote ?: "نطاق الفحص: SHA-256 وMD5 كاملان + فحص الأنماط النصية (64 KB) + العشوائية (512 KB)."
+
         return FileScanResult(
             fileName = fileName,
             mimeType = mimeType,
@@ -397,6 +425,7 @@ class FileSecurityScanner(private val context: Context) {
             verdictDetailAr = verdictDetail,
             findings = findings.distinctBy { it.titleAr },
             sourceUri = sourceUri,
+            scanLimitsNoteAr = scopeNote,
         )
     }
 

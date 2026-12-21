@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
             val firebaseAuth = remember(this@MainActivity) { getFirebaseAuthOrNull(this@MainActivity) }
             var showSplash by rememberSaveable { mutableStateOf(true) }
             var offlineLocalMode by rememberSaveable { mutableStateOf(false) }
+            var isEmailAuthBusy by remember { mutableStateOf(false) }
+            var postAuthNotice by rememberSaveable { mutableStateOf<String?>(null) }
             var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
 
             DisposableEffect(firebaseAuth) {
@@ -133,14 +135,20 @@ class MainActivity : ComponentActivity() {
                         durationMillis = 3500,
                         onFinished = { showSplash = false },
                     )
-                } else if (currentUser == null && !offlineLocalMode) {
+                } else if ((currentUser == null && !offlineLocalMode) || isEmailAuthBusy) {
                     AuthScreen(
                         isArabic = isArabic,
-                        onAuthSuccess = {
+                        onAuthSuccess = { notice ->
                             offlineLocalMode = false
+                            isEmailAuthBusy = false
+                            postAuthNotice = notice
                             currentUser = firebaseAuth?.currentUser
                         },
-                        onContinueOffline = { offlineLocalMode = true },
+                        onEmailAuthBusyChange = { busy -> isEmailAuthBusy = busy },
+                        onContinueOffline = {
+                            isEmailAuthBusy = false
+                            offlineLocalMode = true
+                        },
                     )
                 } else if (currentUser == null) {
                     SecurityShieldRoot(
@@ -150,6 +158,8 @@ class MainActivity : ComponentActivity() {
                         onRequestSignIn = { offlineLocalMode = false },
                         userDisplayName = if (isArabic) "وضع الحماية المحلية" else "Local Protection",
                         userEmail = "",
+                        postAuthNotice = postAuthNotice,
+                        onClearPostAuthNotice = { postAuthNotice = null },
                         openScanEvent = openScanEvent,
                         openStorageEvent = openStorageEvent,
                     )
@@ -194,6 +204,8 @@ class MainActivity : ComponentActivity() {
                             onRequestSignIn = { offlineLocalMode = false },
                             userDisplayName = displayName,
                             userEmail = user.email.orEmpty(),
+                            postAuthNotice = postAuthNotice,
+                            onClearPostAuthNotice = { postAuthNotice = null },
                             openScanEvent = openScanEvent,
                             openStorageEvent = openStorageEvent,
                         )
@@ -229,6 +241,8 @@ private fun SecurityShieldRoot(
     onRequestSignIn: () -> Unit,
     userDisplayName: String,
     userEmail: String,
+    postAuthNotice: String?,
+    onClearPostAuthNotice: () -> Unit,
     openScanEvent: Int,
     openStorageEvent: Int,
 ) {
@@ -352,6 +366,14 @@ private fun SecurityShieldRoot(
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             cloudViewModel?.clearSyncMessage()
+        }
+    }
+
+    LaunchedEffect(postAuthNotice) {
+        val msg = postAuthNotice
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            onClearPostAuthNotice()
         }
     }
 
@@ -561,6 +583,7 @@ private fun SecurityShieldRoot(
                                 settings = settings,
                                 securityScore = securityScore,
                                 latestRecord = scanRecords.firstOrNull(),
+                                isOnline = isOnline,
                             )
                         },
                         onDeleteCloudReport = { cloudViewModel?.deleteReport(it) },

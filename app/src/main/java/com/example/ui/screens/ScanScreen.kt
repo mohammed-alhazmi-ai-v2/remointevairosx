@@ -581,6 +581,21 @@ fun ScanScreen(
                                     text = "تم فحص ${folderScanProgress.scannedFiles} ملف • تهديدات: ${folderScanProgress.threatsFound} • تحذيرات: ${folderScanProgress.warningsFound}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                if (folderScanProgress.limitReached || folderScanProgress.skippedUnreadableCount > 0) {
+                                    val notes = buildList {
+                                        if (folderScanProgress.limitReached) {
+                                            add("تم تطبيق حد الفحص السريع للمجلد (250 ملفاً في كل جولة)")
+                                        }
+                                        if (folderScanProgress.skippedUnreadableCount > 0) {
+                                            add("تعذر قراءة ${folderScanProgress.skippedUnreadableCount} عنصر بسبب قيود النظام")
+                                        }
+                                    }.joinToString(" • ")
+                                    Text(
+                                        text = notes,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -968,6 +983,13 @@ private fun FileScanResultCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!result.scanLimitsNoteAr.isNullOrBlank()) {
+                        Text(
+                            result.scanLimitsNoteAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             result.findings.forEach { f ->

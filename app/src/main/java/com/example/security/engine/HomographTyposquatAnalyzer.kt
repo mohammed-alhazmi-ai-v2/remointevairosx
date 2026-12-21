@@ -64,7 +64,7 @@ object HomographTyposquatAnalyzer {
         val charAlerts = mutableListOf<HomographCharAlert>()
 
         host.forEach { ch ->
-            val block = Character.UnicodeBlock.of(ch)
+            val block = Character.UnicodeBlock.of(ch) ?: return@forEach
             when (block) {
                 Character.UnicodeBlock.BASIC_LATIN -> if (ch.isLetter()) hasLatin = true
                 Character.UnicodeBlock.CYRILLIC -> {
