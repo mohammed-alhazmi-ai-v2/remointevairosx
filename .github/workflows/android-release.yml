@@ -9,6 +9,8 @@ on:
 jobs:
   build-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -19,6 +21,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Verify Firebase configuration presence
+        run: |
+          if [ ! -f "app/google-services.json" ]; then
+            echo "WARNING: app/google-services.json is missing. Firebase Auth/Firestore will stay disabled in this build."
+          fi
 
       - name: Decode release keystore from GitHub Secrets
         env:

@@ -113,7 +113,7 @@ object HomographTyposquatAnalyzer {
                     levenshtein(sld, brand),
                     levenshtein(deLeetSld, brand),
                 )
-                if (dist in 1..2 && dist < bestDist) {
+                if (dist in 0..2 && dist < bestDist) {
                     bestDist = dist
                     bestBrand = brand
                 }
@@ -137,6 +137,7 @@ object HomographTyposquatAnalyzer {
         val explanation = when {
             mixedScripts -> "يخلط هذا النطاق بين أحرف لاتينية وأحرف سيريلية أو يونانية متشابهة شكلاً لخداع العين."
             isPunycode -> "تم رصد البادئة xn-- التي تُستخدم أحياناً لإخفاء أحرف أجنبية متشابهة في الروابط الاحتيالية."
+            bestBrand != null && bestDist == 0 -> "النطاق ($sld) يستخدم استبدال أرقام أو رموز لتقليد العلامة الرسمية ($bestBrand)!"
             bestBrand != null -> "النطاق ($sld) يشبه بشكل مريب العلامة الرسمية ($bestBrand) بفارق $bestDist حرف/أحرف فقط."
             else -> "البنية الحرفية للنطاق نظيفة ولا تطابق أنماط تقليد العلامات التجارية المعروفة."
         }

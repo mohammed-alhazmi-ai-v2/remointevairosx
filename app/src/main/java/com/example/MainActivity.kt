@@ -60,6 +60,7 @@ import com.example.data.local.AppLanguage
 import com.example.data.local.ThemeMode
 import com.example.security.notification.ThreatAlertNotifier
 import com.example.security.util.NetworkStatusMonitor
+import com.example.ui.auth.getFirebaseAuthOrNull
 import com.example.ui.auth.signOutWithCredentialClear
 import com.example.ui.i18n.tr
 import com.example.ui.navigation.SecurityTab
@@ -101,21 +102,25 @@ class MainActivity : ComponentActivity() {
             }
             val isArabic = settings.appLanguage == AppLanguage.AR
 
+            val firebaseAuth = remember(this@MainActivity) { getFirebaseAuthOrNull(this@MainActivity) }
             var showSplash by rememberSaveable { mutableStateOf(true) }
             var offlineLocalMode by rememberSaveable { mutableStateOf(false) }
-            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
 
-            DisposableEffect(Unit) {
-                val auth = Firebase.auth
-                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-                    val user = firebaseAuth.currentUser
-                    currentUser = user
-                    if (user != null) {
-                        offlineLocalMode = false
+            DisposableEffect(firebaseAuth) {
+                if (firebaseAuth == null) {
+                    onDispose { }
+                } else {
+                    val listener = FirebaseAuth.AuthStateListener { authInstance ->
+                        val user = authInstance.currentUser
+                        currentUser = user
+                        if (user != null) {
+                            offlineLocalMode = false
+                        }
                     }
+                    firebaseAuth.addAuthStateListener(listener)
+                    onDispose { firebaseAuth.removeAuthStateListener(listener) }
                 }
-                auth.addAuthStateListener(listener)
-                onDispose { auth.removeAuthStateListener(listener) }
             }
 
             SecurityShieldTheme(
@@ -133,7 +138,7 @@ class MainActivity : ComponentActivity() {
                         isArabic = isArabic,
                         onAuthSuccess = {
                             offlineLocalMode = false
-                            currentUser = Firebase.auth.currentUser
+                            currentUser = firebaseAuth?.currentUser
                         },
                         onContinueOffline = { offlineLocalMode = true },
                     )
@@ -157,23 +162,30 @@ class MainActivity : ComponentActivity() {
                         ?: "Remo User"
 
                     key(uid) {
-                        val cloudViewModel: CloudSyncViewModel = viewModel(
-                            key = uid,
-                            factory = viewModelFactory {
-                                initializer {
-                                    val app = checkNotNull(this[APPLICATION_KEY]) {
-                                        "APPLICATION_KEY missing from CreationExtras"
+                        val db = remember(uid) {
+                            try {
+                                val databaseId = getString(R.string.firestore_database_id)
+                                FirebaseFirestore.getInstance(databaseId)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        val cloudViewModel: CloudSyncViewModel? = if (db != null) {
+                            viewModel(
+                                key = uid,
+                                factory = viewModelFactory {
+                                    initializer {
+                                        CloudSyncViewModel(
+                                            repository = CloudSecurityRepository(db),
+                                            currentUserId = uid,
+                                            displayName = displayName,
+                                        )
                                     }
-                                    val databaseId = app.getString(R.string.firestore_database_id)
-                                    val db = FirebaseFirestore.getInstance(databaseId)
-                                    CloudSyncViewModel(
-                                        repository = CloudSecurityRepository(db),
-                                        currentUserId = uid,
-                                        displayName = displayName,
-                                    )
-                                }
-                            },
-                        )
+                                },
+                            )
+                        } else {
+                            null
+                        }
 
                         SecurityShieldRoot(
                             viewModel = securityViewModel,

@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.security.util.NetworkStatusMonitor
 import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.auth.onGoogleSignInClicked
 
 internal val AuthBgTop = Color(0xFF040606)
@@ -100,13 +101,14 @@ fun AuthScreen(
         initialValue = NetworkStatusMonitor.isOnline(context.applicationContext),
     )
 
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
     var currentStep by rememberSaveable { mutableStateOf(AuthStep.LANDING) }
     var isLoading by remember { mutableStateOf(false) }
-    var isCheckingAuto by remember { mutableStateOf(isOnline) }
+    var isCheckingAuto by remember { mutableStateOf(isOnline && firebaseReady) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isOnline) {
-        if (!isOnline) {
+    LaunchedEffect(isOnline, firebaseReady) {
+        if (!isOnline || !firebaseReady) {
             isCheckingAuto = false
             return@LaunchedEffect
         }
@@ -195,6 +197,7 @@ fun AuthScreen(
                     AuthStep.SIGN_UP -> {
                         SignUpFormContent(
                             isArabic = isArabic,
+                            isOnline = isOnline,
                             isGoogleLoading = isLoading || isCheckingAuto,
                             googleErrorMessage = errorMessage,
                             onBack = {
@@ -205,6 +208,7 @@ fun AuthScreen(
                                 errorMessage = null
                                 currentStep = AuthStep.SIGN_IN
                             },
+                            onEmailAuthSuccess = onAuthSuccess,
                             onGoogleSignIn = startGoogleSignIn,
                         )
                     }
@@ -212,6 +216,7 @@ fun AuthScreen(
                     AuthStep.SIGN_IN -> {
                         SignInFormContent(
                             isArabic = isArabic,
+                            isOnline = isOnline,
                             isGoogleLoading = isLoading || isCheckingAuto,
                             googleErrorMessage = errorMessage,
                             onBack = {
@@ -222,6 +227,7 @@ fun AuthScreen(
                                 errorMessage = null
                                 currentStep = AuthStep.SIGN_UP
                             },
+                            onEmailAuthSuccess = onAuthSuccess,
                             onGoogleSignIn = startGoogleSignIn,
                         )
                     }

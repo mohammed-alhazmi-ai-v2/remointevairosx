@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.util.Patterns
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.auth.EmailAuthResult
+import com.example.ui.auth.signInWithEmailPassword
+import com.example.ui.auth.signUpWithEmailPassword
+import com.example.ui.auth.validateSignInInputs
+import com.example.ui.auth.validateSignUpInputs
+import kotlinx.coroutines.launch
 
 private const val FIREBASE_AUTH_PROVIDERS_URL =
     "https://console.firebase.google.com/project/gen-lang-client-0304049745/authentication/providers"
@@ -62,28 +69,35 @@ private const val FIREBASE_AUTH_PROVIDERS_URL =
 @Composable
 internal fun SignUpFormContent(
     isArabic: Boolean,
+    isOnline: Boolean,
     isGoogleLoading: Boolean,
     googleErrorMessage: String?,
     onBack: () -> Unit,
     onSwitchToSignIn: () -> Unit,
+    onEmailAuthSuccess: () -> Unit,
     onGoogleSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var username by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var showConfirmPassword by rememberSaveable { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showProviderNotice by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var providerDisabledMessage by remember { mutableStateOf<String?>(null) }
+    var profileWarning by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = isSubmitting || isGoogleLoading
 
     AuthFormHeader(
         title = if (isArabic) "إنشاء حساب جديد" else "Create Account",
         subtitle = if (isArabic) {
-            "أدخل بياناتك أدناه أو اختر الإنشاء السريع بحساب Google للدخول مباشرة."
+            "أدخل بياناتك لإنشاء حساب حقيقي عبر Firebase أو اختر الدخول السريع بحساب Google."
         } else {
-            "Enter your details below or choose quick Google Sign-In."
+            "Enter your details to create a Firebase account or sign in quickly with Google."
         },
         backContentDescription = if (isArabic) "رجوع" else "Back",
         onBack = onBack,
@@ -105,9 +119,10 @@ internal fun SignUpFormContent(
                 value = username,
                 onValueChange = {
                     username = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "اسم المستخدم" else "Username") },
                 leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, tint = AuthGold) },
                 singleLine = true,
@@ -123,9 +138,10 @@ internal fun SignUpFormContent(
                 value = email,
                 onValueChange = {
                     email = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "البريد الإلكتروني" else "Email") },
                 leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = AuthGold) },
                 singleLine = true,
@@ -144,13 +160,14 @@ internal fun SignUpFormContent(
                 value = password,
                 onValueChange = {
                     password = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "كلمة السر" else "Password") },
                 leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = AuthGold) },
                 trailingIcon = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
+                    IconButton(onClick = { showPassword = !showPassword }, enabled = !isBusy) {
                         Icon(
                             imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (isArabic) "إظهار أو إخفاء كلمة السر" else "Toggle password visibility",
@@ -175,13 +192,14 @@ internal fun SignUpFormContent(
                 value = confirmPassword,
                 onValueChange = {
                     confirmPassword = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "إعادة إدخال كلمة السر" else "Confirm Password") },
                 leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = AuthGold) },
                 trailingIcon = {
-                    IconButton(onClick = { showConfirmPassword = !showConfirmPassword }) {
+                    IconButton(onClick = { showConfirmPassword = !showConfirmPassword }, enabled = !isBusy) {
                         Icon(
                             imageVector = if (showConfirmPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (isArabic) "إظهار أو إخفاء تأكيد كلمة السر" else "Toggle confirm password visibility",
@@ -202,36 +220,80 @@ internal fun SignUpFormContent(
                     .testTag("signup_confirm_password_input"),
             )
 
-            if (validationError != null) {
-                AuthErrorBanner(message = validationError ?: "")
+            if (errorMessage != null) {
+                AuthErrorBanner(message = errorMessage ?: "")
             }
 
-            if (showProviderNotice) {
-                EmailProviderSetupCard(
+            if (profileWarning != null) {
+                AuthNoticeCard(
+                    message = profileWarning ?: "",
+                    showConsoleButton = false,
                     isArabic = isArabic,
-                    validatedNoteAr = "بياناتك صحيحة وجاهزة! لكن مزوّد «البريد وكلمة المرور» غير مفعّل بعد على مشروع Firebase (gen-lang-client-0304049745) لأن البيئة التلقائية تفعّل Google Sign-In فقط. فعّله يدوياً من لوحة تحكم Firebase أو أنشئ حسابك فوراً عبر Google بالأسفل.",
-                    validatedNoteEn = "Your inputs are valid! However, the Email/Password provider is not enabled yet in Firebase project (gen-lang-client-0304049745). Enable it manually in Firebase Console, or sign in instantly with Google below.",
+                    onOpenConsole = {},
+                )
+            }
+
+            if (providerDisabledMessage != null) {
+                AuthNoticeCard(
+                    message = providerDisabledMessage ?: "",
+                    showConsoleButton = true,
+                    isArabic = isArabic,
                     onOpenConsole = { openFirebaseAuthConsole(context) },
                 )
             }
 
             Button(
                 onClick = {
-                    val err = validateSignUpInputs(
+                    if (isBusy) return@Button
+                    val validationErr = validateSignUpInputs(
                         username = username,
                         email = email,
                         password = password,
                         confirmPassword = confirmPassword,
                         isArabic = isArabic,
                     )
-                    if (err != null) {
-                        validationError = err
-                        showProviderNotice = false
-                    } else {
-                        validationError = null
-                        showProviderNotice = true
+                    if (validationErr != null) {
+                        errorMessage = validationErr
+                        providerDisabledMessage = null
+                        return@Button
+                    }
+                    if (!isOnline) {
+                        errorMessage = if (isArabic) {
+                            "لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة أو استخدم وضع الحماية المحلية."
+                        } else {
+                            "No internet connection. Check your network or continue in local offline mode."
+                        }
+                        providerDisabledMessage = null
+                        return@Button
+                    }
+                    errorMessage = null
+                    providerDisabledMessage = null
+                    profileWarning = null
+                    isSubmitting = true
+                    scope.launch {
+                        val result = signUpWithEmailPassword(
+                            context = context,
+                            username = username,
+                            email = email,
+                            password = password,
+                            isArabic = isArabic,
+                        )
+                        isSubmitting = false
+                        when (result) {
+                            is EmailAuthResult.Success -> {
+                                profileWarning = result.displayNameWarning
+                                onEmailAuthSuccess()
+                            }
+                            is EmailAuthResult.ProviderNotEnabled -> {
+                                providerDisabledMessage = result.message
+                            }
+                            is EmailAuthResult.Error -> {
+                                errorMessage = result.message
+                            }
+                        }
                     }
                 },
+                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -242,11 +304,25 @@ internal fun SignUpFormContent(
                     contentColor = Color(0xFF141005),
                 ),
             ) {
-                Text(
-                    text = if (isArabic) "إنشاء حساب" else "Create Account",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color(0xFF141005),
+                        strokeWidth = 2.4.dp,
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        text = if (isArabic) "جارٍ إنشاء الحساب..." else "Creating account...",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Text(
+                        text = if (isArabic) "إنشاء حساب" else "Create Account",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }
@@ -264,7 +340,7 @@ internal fun SignUpFormContent(
 
     GoogleQuickButton(
         isArabic = isArabic,
-        isLoading = isGoogleLoading,
+        isLoading = isBusy,
         labelAr = "إنشاء حساب سريع بحساب Google (بدون كود تحقق)",
         labelEn = "Quick Sign Up with Google",
         testTag = "signup_google_button",
@@ -275,6 +351,7 @@ internal fun SignUpFormContent(
 
     TextButton(
         onClick = onSwitchToSignIn,
+        enabled = !isBusy,
         modifier = Modifier
             .height(48.dp)
             .testTag("signup_switch_to_login"),
@@ -290,25 +367,31 @@ internal fun SignUpFormContent(
 @Composable
 internal fun SignInFormContent(
     isArabic: Boolean,
+    isOnline: Boolean,
     isGoogleLoading: Boolean,
     googleErrorMessage: String?,
     onBack: () -> Unit,
     onSwitchToSignUp: () -> Unit,
+    onEmailAuthSuccess: () -> Unit,
     onGoogleSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showProviderNotice by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var providerDisabledMessage by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = isSubmitting || isGoogleLoading
 
     AuthFormHeader(
         title = if (isArabic) "تسجيل الدخول" else "Sign In",
         subtitle = if (isArabic) {
-            "ادخل باستخدام حسابك المسجّل أو مباشرة عبر Google."
+            "ادخل باستخدام البريد الإلكتروني وكلمة السر أو مباشرة عبر Google."
         } else {
-            "Sign in with your account or continue directly with Google."
+            "Sign in with your email and password or continue directly with Google."
         },
         backContentDescription = if (isArabic) "رجوع" else "Back",
         onBack = onBack,
@@ -330,9 +413,10 @@ internal fun SignInFormContent(
                 value = email,
                 onValueChange = {
                     email = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "البريد الإلكتروني" else "Email") },
                 leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = AuthGold) },
                 singleLine = true,
@@ -351,13 +435,14 @@ internal fun SignInFormContent(
                 value = password,
                 onValueChange = {
                     password = it
-                    validationError = null
-                    showProviderNotice = false
+                    errorMessage = null
+                    providerDisabledMessage = null
                 },
+                enabled = !isBusy,
                 label = { Text(if (isArabic) "كلمة السر" else "Password") },
                 leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = AuthGold) },
                 trailingIcon = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
+                    IconButton(onClick = { showPassword = !showPassword }, enabled = !isBusy) {
                         Icon(
                             imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (isArabic) "إظهار أو إخفاء كلمة السر" else "Toggle password visibility",
@@ -378,30 +463,60 @@ internal fun SignInFormContent(
                     .testTag("login_password_input"),
             )
 
-            if (validationError != null) {
-                AuthErrorBanner(message = validationError ?: "")
+            if (errorMessage != null) {
+                AuthErrorBanner(message = errorMessage ?: "")
             }
 
-            if (showProviderNotice) {
-                EmailProviderSetupCard(
+            if (providerDisabledMessage != null) {
+                AuthNoticeCard(
+                    message = providerDisabledMessage ?: "",
+                    showConsoleButton = true,
                     isArabic = isArabic,
-                    validatedNoteAr = "تسجيل الدخول بالبريد وكلمة المرور يتطلب تفعيل مزوّد Email/Password يدوياً في لوحة تحكم Firebase للمشروع (gen-lang-client-0304049745). تسجيل الدخول عبر Google مفعّل ويعمل الآن بشكل مباشر وحقيقي.",
-                    validatedNoteEn = "Email/Password sign-in requires enabling the Email/Password provider manually in Firebase Console for project (gen-lang-client-0304049745). Google Sign-In is live and ready now.",
                     onOpenConsole = { openFirebaseAuthConsole(context) },
                 )
             }
 
             Button(
                 onClick = {
-                    val err = validateSignInInputs(email, password, isArabic)
-                    if (err != null) {
-                        validationError = err
-                        showProviderNotice = false
-                    } else {
-                        validationError = null
-                        showProviderNotice = true
+                    if (isBusy) return@Button
+                    val validationErr = validateSignInInputs(email, password, isArabic)
+                    if (validationErr != null) {
+                        errorMessage = validationErr
+                        providerDisabledMessage = null
+                        return@Button
+                    }
+                    if (!isOnline) {
+                        errorMessage = if (isArabic) {
+                            "لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة أو استخدم وضع الحماية المحلية."
+                        } else {
+                            "No internet connection. Check your network or continue in local offline mode."
+                        }
+                        providerDisabledMessage = null
+                        return@Button
+                    }
+                    errorMessage = null
+                    providerDisabledMessage = null
+                    isSubmitting = true
+                    scope.launch {
+                        val result = signInWithEmailPassword(
+                            context = context,
+                            email = email,
+                            password = password,
+                            isArabic = isArabic,
+                        )
+                        isSubmitting = false
+                        when (result) {
+                            is EmailAuthResult.Success -> onEmailAuthSuccess()
+                            is EmailAuthResult.ProviderNotEnabled -> {
+                                providerDisabledMessage = result.message
+                            }
+                            is EmailAuthResult.Error -> {
+                                errorMessage = result.message
+                            }
+                        }
                     }
                 },
+                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -412,11 +527,25 @@ internal fun SignInFormContent(
                     contentColor = Color(0xFF141005),
                 ),
             ) {
-                Text(
-                    text = if (isArabic) "تسجيل الدخول" else "Sign In",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color(0xFF141005),
+                        strokeWidth = 2.4.dp,
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        text = if (isArabic) "جارٍ تسجيل الدخول..." else "Signing in...",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Text(
+                        text = if (isArabic) "تسجيل الدخول" else "Sign In",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }
@@ -434,7 +563,7 @@ internal fun SignInFormContent(
 
     GoogleQuickButton(
         isArabic = isArabic,
-        isLoading = isGoogleLoading,
+        isLoading = isBusy,
         labelAr = "تسجيل الدخول بحساب Google (مباشر)",
         labelEn = "Sign In with Google",
         testTag = "login_google_button",
@@ -445,6 +574,7 @@ internal fun SignInFormContent(
 
     TextButton(
         onClick = onSwitchToSignUp,
+        enabled = !isBusy,
         modifier = Modifier
             .height(48.dp)
             .testTag("login_switch_to_signup"),
@@ -514,10 +644,10 @@ private fun OrDivider(isArabic: Boolean) {
 }
 
 @Composable
-private fun EmailProviderSetupCard(
+private fun AuthNoticeCard(
+    message: String,
+    showConsoleButton: Boolean,
     isArabic: Boolean,
-    validatedNoteAr: String,
-    validatedNoteEn: String,
     onOpenConsole: () -> Unit,
 ) {
     Surface(
@@ -541,27 +671,29 @@ private fun EmailProviderSetupCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = if (isArabic) validatedNoteAr else validatedNoteEn,
+                    text = message,
                     color = AuthGold.copy(alpha = 0.95f),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            OutlinedButton(
-                onClick = onOpenConsole,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("open_firebase_console_button"),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, AuthGold.copy(alpha = 0.5f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = AuthGold),
-            ) {
-                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.size(6.dp))
-                Text(
-                    text = if (isArabic) "فتح لوحة Firebase Console" else "Open Firebase Console",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (showConsoleButton) {
+                OutlinedButton(
+                    onClick = onOpenConsole,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_firebase_console_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AuthGold.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AuthGold),
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        text = if (isArabic) "فتح لوحة Firebase Console" else "Open Firebase Console",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
@@ -577,43 +709,6 @@ private fun authTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedLabelColor = AuthTextMuted,
     cursorColor = AuthGold,
 )
-
-private fun validateSignUpInputs(
-    username: String,
-    email: String,
-    password: String,
-    confirmPassword: String,
-    isArabic: Boolean,
-): String? {
-    val cleanUser = username.trim()
-    val cleanEmail = email.trim()
-    return when {
-        cleanUser.length < 2 ->
-            if (isArabic) "يرجى إدخال اسم مستخدم صحيح (حرفان على الأقل)." else "Please enter a valid username (min 2 chars)."
-        !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches() ->
-            if (isArabic) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
-        password.length < 6 ->
-            if (isArabic) "كلمة السر يجب أن تكون 6 أحرف على الأقل." else "Password must be at least 6 characters."
-        password != confirmPassword ->
-            if (isArabic) "كلمتا السر غير متطابقتين." else "Passwords do not match."
-        else -> null
-    }
-}
-
-private fun validateSignInInputs(
-    email: String,
-    password: String,
-    isArabic: Boolean,
-): String? {
-    val cleanEmail = email.trim()
-    return when {
-        !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches() ->
-            if (isArabic) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
-        password.isEmpty() ->
-            if (isArabic) "يرجى إدخال كلمة السر." else "Please enter your password."
-        else -> null
-    }
-}
 
 private fun openFirebaseAuthConsole(context: Context) {
     try {
