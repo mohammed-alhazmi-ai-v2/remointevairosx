@@ -116,9 +116,11 @@ class AppSecurityScanner(private val context: Context) {
         val requestedPermissions = packageInfo.requestedPermissions?.toList().orEmpty()
 
         val installerSource = getInstallerPackage(pm, packageName)
+        // A null installer is common on OEM images, restored apps and some
+        // Android versions. It is unknown provenance, not proof of an official
+        // store and not proof of sideloading. Keep it neutral for heuristics.
         val isOfficialStore = isSystem ||
             isSelf ||
-            installerSource == null ||
             ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
 
         val certAudit = inspectSigningCertificate(packageInfo)
@@ -306,10 +308,15 @@ class AppSecurityScanner(private val context: Context) {
 
         if (!isSystem && !isSelf) {
             val highWeightRules = matchedRules.filter { it.riskWeight >= 16 }
+            // Camera, microphone, contacts and location are normal for many
+            // store apps. They must remain evidence, but cannot turn a quick
+            // scan into WARNING by themselves. Combinations below carry the
+            // stronger behavioural signal.
+            var permissionPoints = 0
             highWeightRules.forEach { rule ->
-                // Dampen single high-weight permission score if from official store with no toxic combos
-                val weightedPts = if (isOfficialStore) (rule.riskWeight * 0.65).toInt() else rule.riskWeight
-                score += weightedPts
+                val rawPoints = if (isOfficialStore) (rule.riskWeight * 0.35).toInt() else (rule.riskWeight * 0.5).toInt()
+                val weightedPts = rawPoints.coerceIn(1, 5)
+                permissionPoints += weightedPts
                 findings.add(
                     RiskFinding(
                         titleAr = "صلاحية حساسة: ${rule.labelAr}",
@@ -325,6 +332,7 @@ class AppSecurityScanner(private val context: Context) {
                     )
                 )
             }
+            score += permissionPoints.coerceAtMost(12)
         }
 
         // 4. Dangerous permission combinations (Multi-indicator behavioral heuristics)
