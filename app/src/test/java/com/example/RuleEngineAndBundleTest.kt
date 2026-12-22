@@ -27,7 +27,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class RuleEngineAndBundleTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
