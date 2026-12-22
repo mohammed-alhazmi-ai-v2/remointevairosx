@@ -39,6 +39,22 @@ jobs:
             echo "INFO: app/google-services.json is absent; verifying offline-first fallback build."
           fi
 
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storetype JKS \
+              -keystore debug.keystore \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -noprompt
+          fi
+
       - name: Run JVM & Robolectric test suite, Android Lint, and Debug APKs
         run: |
           chmod +x gradlew
