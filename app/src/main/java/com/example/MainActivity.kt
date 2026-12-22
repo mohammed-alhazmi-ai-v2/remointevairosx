@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -251,9 +252,10 @@ private fun SecurityShieldRoot(
 ) {
     val s = tr()
     val context = LocalContext.current
-    val updateDatabase = remember(context) {
+    val resources = LocalResources.current
+    val updateDatabase = remember(resources) {
         try {
-            FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            FirebaseFirestore.getInstance(resources.getString(R.string.firestore_database_id))
         } catch (_: Exception) {
             null
         }
