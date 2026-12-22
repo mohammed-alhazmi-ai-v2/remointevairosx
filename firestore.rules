@@ -54,6 +54,13 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // Public, read-only metadata used to announce new Android releases.
+    // Only the exact release document is readable; all writes remain denied.
+    match /app_config/android_release {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;

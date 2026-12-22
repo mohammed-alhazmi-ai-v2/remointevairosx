@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -62,6 +63,7 @@ import com.example.security.notification.ThreatAlertNotifier
 import com.example.security.util.NetworkStatusMonitor
 import com.example.ui.auth.getFirebaseAuthOrNull
 import com.example.ui.auth.signOutWithCredentialClear
+import com.example.ui.components.UpdateNoticeHost
 import com.example.ui.i18n.tr
 import com.example.ui.navigation.SecurityTab
 import com.example.ui.navigation.ToolSection
@@ -248,6 +250,13 @@ private fun SecurityShieldRoot(
 ) {
     val s = tr()
     val context = LocalContext.current
+    val updateDatabase = remember(context) {
+        try {
+            FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        } catch (_: Exception) {
+            null
+        }
+    }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val networkFlow = remember(context) { NetworkStatusMonitor.observe(context.applicationContext) }
@@ -318,6 +327,15 @@ private fun SecurityShieldRoot(
     var hasRequestedNotifPermission by rememberSaveable { mutableStateOf(false) }
     var showDeveloperNotice by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    BackHandler(enabled = currentTab != SecurityTab.HOME || activeToolSection != ToolSection.OVERVIEW) {
+        if (currentTab == SecurityTab.TOOLS && activeToolSection != ToolSection.OVERVIEW) {
+            activeToolSection = ToolSection.OVERVIEW
+        } else {
+            currentTab = SecurityTab.HOME
+            activeToolSection = ToolSection.OVERVIEW
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -667,6 +685,14 @@ private fun SecurityShieldRoot(
                 isArabic = settings.appLanguage == AppLanguage.AR,
                 onDismiss = { viewModel.completeOnboarding() },
             )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            UpdateNoticeHost(updateDatabase)
         }
     }
 }

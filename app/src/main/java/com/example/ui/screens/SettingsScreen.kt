@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -141,6 +145,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val s = tr()
+    var developerPage by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -189,6 +194,17 @@ fun SettingsScreen(
                     onSyncNow = onSyncNow,
                     onDeleteReport = onDeleteCloudReport,
                     onSignOut = onSignOut,
+                )
+            }
+
+            // صفحات المطور المنقولة من مشروع زاد المسلم
+            item {
+                DeveloperPagesSettingsCard(
+                    isArabic = s.isArabic,
+                    onSupport = { developerPage = "support" },
+                    onTelegram = { developerPage = "telegram" },
+                    onBlog = { developerPage = "blog" },
+                    onPlatform = { developerPage = "platform" },
                 )
             }
 
@@ -601,6 +617,59 @@ fun SettingsScreen(
                 }
             }
         }
+
+        developerPage?.let { page ->
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                if (page == "support") {
+                    SupportDeveloperScreen(onBackClick = { developerPage = null })
+                } else {
+                    DeveloperLinkScreen(type = page, onBackClick = { developerPage = null })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperPagesSettingsCard(
+    isArabic: Boolean,
+    onSupport: () -> Unit,
+    onTelegram: () -> Unit,
+    onBlog: () -> Unit,
+    onPlatform: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Verified, null, tint = MaterialTheme.colorScheme.primary)
+                Text(if (isArabic) "صفحات المطور" else "Developer pages", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            Text(if (isArabic) "دعم المطور وقناته ومدونته ومنصة الذكاء الاصطناعي" else "Support, Telegram, blog and AI platform", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DeveloperSettingsRow(Icons.Default.Favorite, if (isArabic) "ادعم المطور" else "Support the developer", "محفظة جيب", onSupport)
+            DeveloperSettingsRow(Icons.Default.Verified, if (isArabic) "قناة المطور تلجرام" else "Developer Telegram channel", "t.me/moh_alymani1", onTelegram)
+            DeveloperSettingsRow(Icons.Default.Article, if (isArabic) "مدونة المطور" else "Developer blog", "mohammedalhzmi.blogspot.com", onBlog)
+            DeveloperSettingsRow(Icons.Default.AutoAwesome, if (isArabic) "منصة محمد الحزمي للذكاء الاصطناعي" else "Mohammed Alhazmi AI platform", "vercel.app", onPlatform)
+        }
+    }
+}
+
+@Composable
+private fun DeveloperSettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 9.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Rounded.OpenInNew, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
     }
 }
 
