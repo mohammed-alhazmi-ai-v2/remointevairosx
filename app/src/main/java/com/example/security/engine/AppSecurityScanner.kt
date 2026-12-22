@@ -30,16 +30,33 @@ class AppSecurityScanner(private val context: Context) {
             pm.queryIntentActivities(launcherIntent, 0)
         }
         val pkgNames = resolved.mapNotNull { it.activityInfo?.packageName }.distinct()
+        @Suppress("DEPRECATION")
+        val legacyFlags = PackageManager.GET_PERMISSIONS or
+            PackageManager.GET_SERVICES or
+            PackageManager.GET_RECEIVERS or
+            PackageManager.GET_PROVIDERS or
+            PackageManager.GET_SIGNATURES
         pkgNames.mapNotNull { pkg ->
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(
-                        pkg,
-                        PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
-                    )
+                    val flags = PackageManager.GET_PERMISSIONS.toLong() or
+                        PackageManager.GET_SIGNING_CERTIFICATES.toLong() or
+                        PackageManager.GET_SERVICES.toLong() or
+                        PackageManager.GET_RECEIVERS.toLong() or
+                        PackageManager.GET_PROVIDERS.toLong()
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags))
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    @Suppress("DEPRECATION")
+                    val flags = PackageManager.GET_PERMISSIONS or
+                        PackageManager.GET_SIGNING_CERTIFICATES or
+                        PackageManager.GET_SERVICES or
+                        PackageManager.GET_RECEIVERS or
+                        PackageManager.GET_PROVIDERS
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, flags)
                 } else {
                     @Suppress("DEPRECATION")
-                    pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+                    pm.getPackageInfo(pkg, legacyFlags)
                 }
             } catch (_: Exception) {
                 null
@@ -60,6 +77,11 @@ class AppSecurityScanner(private val context: Context) {
         val appName = appInfo?.loadLabel(pm)?.toString() ?: packageName
         val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
         val isDebuggable = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val allowBackup = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
+        val cleartextAllowed = appInfo != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            (appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC) != 0
+        val targetSdk = appInfo?.targetSdkVersion ?: 0
         val isSelf = packageName == context.packageName
         val versionName = packageInfo.versionName ?: "1.0"
         val requestedPermissions = packageInfo.requestedPermissions?.toList().orEmpty()
@@ -69,6 +91,9 @@ class AppSecurityScanner(private val context: Context) {
             isSelf ||
             installerSource == null ||
             ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
+
+        val certAudit = inspectSigningCertificate(packageInfo)
+        val exportedRisks = countUnprotectedExportedComponents(packageInfo)
 
         val findings = mutableListOf<RiskFinding>()
         var score = 0
@@ -97,6 +122,90 @@ class AppSecurityScanner(private val context: Context) {
                     detailAr = "التطبيقات المنشورة لا يجب أن تتيح وضع التصحيح لأنه يسهل التلاعب ببياناتها.",
                     severity = RiskLevel.CRITICAL,
                     points = 28,
+                )
+            )
+        }
+
+        // 2b. Debug-signed certificate check (repackaged / tampered APK indicator)
+        if (!isSystem && !isSelf && certAudit.isDebugSigned) {
+            score += 34
+            findings.add(
+                RiskFinding(
+                    titleAr = "موقّع بشهادة مطورين غير رسمية (Debug Key)",
+                    detailAr = "التطبيق موقّع بمفتاح اختبار (Android Debug) وهو مؤشر قوي على تطبيق معدّل أو غير أصلي.",
+                    severity = RiskLevel.CRITICAL,
+                    points = 34,
+                )
+            )
+        }
+
+        // 2c. Clone / Typosquatting app label check
+        if (!isSystem && !isSelf) {
+            val labelHomograph = HomographTyposquatAnalyzer.analyze(appName)
+            if (labelHomograph.homographChars.isNotEmpty()) {
+                score += 36
+                findings.add(
+                    RiskFinding(
+                        titleAr = "انتحال بصري في اسم التطبيق",
+                        detailAr = "اسم التطبيق يحتوي على أحرف مموهة قد تهدف لتقليد تطبيقات رسمية معروفة.",
+                        severity = RiskLevel.CRITICAL,
+                        points = 36,
+                    )
+                )
+            } else {
+                val lowerLabel = appName.lowercase()
+                val lowerPkg = packageName.lowercase()
+                val spoofedBrand = ThreatSignatureDatabase.officialBrandPackages.entries.firstOrNull { (brand, validPrefixes) ->
+                    lowerLabel.contains(brand) && validPrefixes.none { lowerPkg.startsWith(it) }
+                }
+                if (spoofedBrand != null && !isOfficialStore) {
+                    score += 42
+                    findings.add(
+                        RiskFinding(
+                            titleAr = "احتمال تطبيق مزيف ينتحل اسم (${spoofedBrand.key})",
+                            detailAr = "يحمل اسم العلامة التجارية لكن معرّف الحزمة ($packageName) لا ينتمي للمصدر الرسمي.",
+                            severity = RiskLevel.CRITICAL,
+                            points = 42,
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2d. Exported unprotected IPC components & weak manifest flags
+        if (!isSystem && !isSelf && exportedRisks > 0) {
+            val pts = (exportedRisks * 6).coerceAtMost(20)
+            score += pts
+            findings.add(
+                RiskFinding(
+                    titleAr = "مكونات مكشوفة بدون حماية ($exportedRisks)",
+                    detailAr = "يحتوي التطبيق على خدمات أو مزودات بيانات مُصدّرة (Exported) دون صلاحية وصول مما يعرّض بياناته للاستغلال.",
+                    severity = if (exportedRisks >= 3) RiskLevel.WARNING else RiskLevel.SAFE,
+                    points = pts,
+                )
+            )
+        }
+
+        if (!isSystem && !isSelf && cleartextAllowed) {
+            score += 12
+            findings.add(
+                RiskFinding(
+                    titleAr = "يسمح باتصال HTTP غير مشفر",
+                    detailAr = "يتيح التطبيق إرسال بيانات بدون تشفير TLS مما يعرضها للاعتراض على شبكات Wi-Fi.",
+                    severity = RiskLevel.WARNING,
+                    points = 12,
+                )
+            )
+        }
+
+        if (!isSystem && !isSelf && targetSdk in 1..28) {
+            score += 16
+            findings.add(
+                RiskFinding(
+                    titleAr = "مستوى استهداف أندرويد قديم (API $targetSdk)",
+                    detailAr = "التطبيق يستهدف إصداراً قديماً ويتجاوز قيود حماية التخزين والصلاحيات الحديثة.",
+                    severity = RiskLevel.WARNING,
+                    points = 16,
                 )
             )
         }
@@ -259,7 +368,71 @@ class AppSecurityScanner(private val context: Context) {
             sha256Prefix = shaPrefix,
             lastUpdateTime = packageInfo.lastUpdateTime,
             icon = icon,
+            signingCertSha256Prefix = certAudit.sha256Prefix,
+            isDebugSigned = certAudit.isDebugSigned,
+            targetSdkVersion = targetSdk,
+            exportedRiskCount = exportedRisks,
+            allowBackupExposed = allowBackup,
+            cleartextTrafficAllowed = cleartextAllowed,
         )
+    }
+
+    private data class CertAudit(
+        val sha256Prefix: String,
+        val isDebugSigned: Boolean,
+    )
+
+    private fun inspectSigningCertificate(packageInfo: PackageInfo): CertAudit {
+        return try {
+            val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = packageInfo.signingInfo
+                val certs = if (info?.hasMultipleSigners() == true) {
+                    info.apkContentsSigners
+                } else {
+                    info?.signingCertificateHistory
+                }
+                certs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                packageInfo.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (sigBytes == null || sigBytes.isEmpty()) {
+                return CertAudit("", false)
+            }
+            val shaPrefix = MessageDigest.getInstance("SHA-256")
+                .digest(sigBytes)
+                .joinToString("") { "%02x".format(it) }
+                .take(16)
+            var isDebug = false
+            try {
+                val cf = java.security.cert.CertificateFactory.getInstance("X.509")
+                val cert = cf.generateCertificate(sigBytes.inputStream()) as? java.security.cert.X509Certificate
+                val dn = cert?.issuerX500Principal?.name.orEmpty() + " " + cert?.subjectX500Principal?.name.orEmpty()
+                if (dn.contains("Android Debug", ignoreCase = true) ||
+                    dn.contains("CN=Android", ignoreCase = true)
+                ) {
+                    isDebug = true
+                }
+            } catch (_: Exception) {
+            }
+            CertAudit(shaPrefix, isDebug)
+        } catch (_: Exception) {
+            CertAudit("", false)
+        }
+    }
+
+    private fun countUnprotectedExportedComponents(packageInfo: PackageInfo): Int {
+        var count = 0
+        packageInfo.services?.forEach { svc ->
+            if (svc.exported && svc.permission.isNullOrBlank()) count++
+        }
+        packageInfo.receivers?.forEach { rcv ->
+            if (rcv.exported && rcv.permission.isNullOrBlank()) count++
+        }
+        packageInfo.providers?.forEach { prv ->
+            if (prv.exported && prv.writePermission.isNullOrBlank() && prv.readPermission.isNullOrBlank()) count++
+        }
+        return count
     }
 
     private fun getInstallerPackage(pm: PackageManager, packageName: String): String? {

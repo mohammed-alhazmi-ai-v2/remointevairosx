@@ -41,14 +41,31 @@ class PackageInstallReceiver : BroadcastReceiver() {
                 }
 
                 val pm = context.packageManager
+                @Suppress("DEPRECATION")
+                val legacyFlags = PackageManager.GET_PERMISSIONS or
+                    PackageManager.GET_SERVICES or
+                    PackageManager.GET_RECEIVERS or
+                    PackageManager.GET_PROVIDERS or
+                    PackageManager.GET_SIGNATURES
                 val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(
-                        packageName,
-                        PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
-                    )
+                    val flags = PackageManager.GET_PERMISSIONS.toLong() or
+                        PackageManager.GET_SIGNING_CERTIFICATES.toLong() or
+                        PackageManager.GET_SERVICES.toLong() or
+                        PackageManager.GET_RECEIVERS.toLong() or
+                        PackageManager.GET_PROVIDERS.toLong()
+                    pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags))
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    @Suppress("DEPRECATION")
+                    val flags = PackageManager.GET_PERMISSIONS or
+                        PackageManager.GET_SIGNING_CERTIFICATES or
+                        PackageManager.GET_SERVICES or
+                        PackageManager.GET_RECEIVERS or
+                        PackageManager.GET_PROVIDERS
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(packageName, flags)
                 } else {
                     @Suppress("DEPRECATION")
-                    pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+                    pm.getPackageInfo(packageName, legacyFlags)
                 }
 
                 val scanner = AppSecurityScanner(context)

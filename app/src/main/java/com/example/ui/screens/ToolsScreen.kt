@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -79,6 +81,8 @@ import com.example.security.engine.CanaryTrapStatus
 import com.example.security.engine.ClipboardAuditResult
 import com.example.security.engine.HomographAnalysisResult
 import com.example.security.engine.IntegritySnapshotSummary
+import com.example.security.engine.PasswordHealthResult
+import com.example.security.engine.WifiSecurityReport
 import com.example.security.model.DeviceAuditItem
 import com.example.security.model.PermissionCategoryAudit
 import com.example.security.model.RiskLevel
@@ -106,22 +110,30 @@ fun ToolsScreen(
     permissionCategories: List<PermissionCategoryAudit>,
     quarantinedItems: List<QuarantinedItemEntity>,
     urlCheckResult: UrlCheckResult?,
+    isCheckingUrl: Boolean,
     integritySummary: IntegritySnapshotSummary,
     clipboardResult: ClipboardAuditResult?,
     attackSurfaceReport: AttackSurfaceReport,
     canaryReport: CanaryTrapReport,
     homographResult: HomographAnalysisResult?,
+    wifiReport: WifiSecurityReport,
+    passwordResult: PasswordHealthResult?,
+    isCheckingPasswordBreach: Boolean,
     onSetWebLinkProtection: (Boolean) -> Unit,
     onSetRansomwareCanary: (Boolean) -> Unit,
     onSetHomographDetector: (Boolean) -> Unit,
     onSetClipboardGuard: (Boolean) -> Unit,
     onSetIntegrityMonitor: (Boolean) -> Unit,
+    onEnableDnsGuard: () -> Unit,
     onRefreshDeviceAudit: () -> Unit,
+    onRefreshWifiInspection: () -> Unit,
+    onAuditPassword: (String, Boolean) -> Unit,
     onCheckUrl: (String) -> Unit,
     onCaptureBaseline: () -> Unit,
     onRefreshIntegrity: () -> Unit,
     onInspectClipboard: (String) -> Unit,
     onArmCanary: () -> Unit,
+    onArmSharedCanary: (Uri) -> Unit,
     onCheckCanary: () -> Unit,
     onDisarmCanary: () -> Unit,
     onAnalyzeHomograph: (String) -> Unit,
@@ -145,6 +157,7 @@ fun ToolsScreen(
                 sensitiveCategoriesCount = permissionCategories.count { it.appsHoldingPermission.isNotEmpty() },
                 integrityAlertsCount = integritySummary.alerts.size,
                 radarScore = attackSurfaceReport.averageScore,
+                wifiReport = wifiReport,
                 canaryStatus = canaryReport.overallStatus,
                 onSelectSection = onSelectSection,
                 onSetWebLinkProtection = onSetWebLinkProtection,
@@ -162,10 +175,23 @@ fun ToolsScreen(
                 totalAppsCount = totalAppsCount,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
             )
+            ToolSection.WIFI_INSPECTOR -> WifiInspectorView(
+                report = wifiReport,
+                onBack = { onSelectSection(ToolSection.OVERVIEW) },
+                onRefresh = onRefreshWifiInspection,
+                onEnableDnsGuard = onEnableDnsGuard,
+            )
+            ToolSection.BREACH_CHECK -> BreachPasswordGuardView(
+                result = passwordResult,
+                isCheckingOnline = isCheckingPasswordBreach,
+                onBack = { onSelectSection(ToolSection.OVERVIEW) },
+                onAuditPassword = onAuditPassword,
+            )
             ToolSection.CANARY_TRAP -> CanaryTrapView(
                 report = canaryReport,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
                 onArm = onArmCanary,
+                onArmSharedFolder = onArmSharedCanary,
                 onCheck = onCheckCanary,
                 onDisarm = onDisarmCanary,
                 onTriggerPanic = onActivatePanicLockdown,
@@ -182,6 +208,7 @@ fun ToolsScreen(
             )
             ToolSection.URL_CHECKER -> UrlCheckerView(
                 result = urlCheckResult,
+                isCheckingLive = isCheckingUrl,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
                 onCheckUrl = onCheckUrl,
             )
@@ -217,6 +244,7 @@ private fun ToolsOverview(
     sensitiveCategoriesCount: Int,
     integrityAlertsCount: Int,
     radarScore: Int,
+    wifiReport: WifiSecurityReport,
     canaryStatus: CanaryTrapStatus,
     onSelectSection: (ToolSection) -> Unit,
     onSetWebLinkProtection: (Boolean) -> Unit,
@@ -293,6 +321,30 @@ private fun ToolsOverview(
                 iconResId = R.drawable.img_icon_scan,
                 onClick = { onSelectSection(ToolSection.RADAR_LAB) },
                 testTag = "tool_radar_lab",
+            )
+        }
+        item {
+            ToolRowCard(
+                title = if (s.isArabic) "فاحص أمان Wi-Fi والشبكة (متقدم)" else "Wi-Fi & Network Inspector",
+                subtitle = if (s.isArabic) "كشف وكيل MITM وتزوير DNS وحالة التشفير Private DNS والشبكات العامة" else "Detect MITM proxies, DNS spoofing & Private DNS posture",
+                badge = "${wifiReport.networkScore}%",
+                badgeLevel = wifiReport.overallLevel,
+                icon = Icons.Rounded.NetworkCheck,
+                iconResId = R.drawable.img_icon_firewall,
+                onClick = { onSelectSection(ToolSection.WIFI_INSPECTOR) },
+                testTag = "tool_wifi_inspector",
+            )
+        }
+        item {
+            ToolRowCard(
+                title = if (s.isArabic) "فاحص كلمات المرور والتسريب (k-Anonymity)" else "Password & Breach Guard",
+                subtitle = if (s.isArabic) "قياس قوة التشفير محلياً وفحص تسريبات البيانات دون مغادرة كلمة المرور" else "Audit password entropy & data breaches privately",
+                badge = if (s.isArabic) "خصوصية" else "Private",
+                badgeLevel = RiskLevel.SAFE,
+                icon = Icons.Rounded.Password,
+                iconResId = R.drawable.img_icon_privacy,
+                onClick = { onSelectSection(ToolSection.BREACH_CHECK) },
+                testTag = "tool_breach_check",
             )
         }
         item {
@@ -520,6 +572,14 @@ private fun IntegrityWatchView(
                             Text(
                                 text = "تغير مصدر التثبيت: ${alert.oldInstaller} → ${alert.newInstaller}",
                                 style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (alert.certChanged) {
+                            Text(
+                                text = "تحذير: تغيرت شهادة التوقيع الرقمي للتطبيق!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusColorFor(RiskLevel.CRITICAL),
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                     }
@@ -796,6 +856,7 @@ private fun DeviceAuditView(
 @Composable
 private fun UrlCheckerView(
     result: UrlCheckResult?,
+    isCheckingLive: Boolean,
     onBack: () -> Unit,
     onCheckUrl: (String) -> Unit,
 ) {
@@ -892,8 +953,27 @@ private fun UrlCheckerView(
                             RiskBadge(level = result.riskLevel)
                         }
                         Text(result.verdictAr, style = MaterialTheme.typography.bodyMedium)
+                        if (isCheckingLive) {
+                            Text(
+                                text = "جارٍ التحقق الحي عبر Cloudflare DNS الأمني (1.1.1.2) وتتبع التحويلات وشهادة SSL...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         if (result.host.isNotBlank()) {
                             Text("النطاق المكتشف: ${result.host}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!result.resolvedIp.isNullOrBlank()) {
+                            Text("عنوان الخادم (IP): ${result.resolvedIp}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!result.dnsSecurityVerdictAr.isNullOrBlank()) {
+                            Text("فحص DNS الأمني: ${result.dnsSecurityVerdictAr}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (!result.tlsSummaryAr.isNullOrBlank()) {
+                            Text(result.tlsSummaryAr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!result.finalRedirectUrl.isNullOrBlank()) {
+                            Text("الوجهة النهائية: ${result.finalRedirectUrl}", style = MaterialTheme.typography.labelSmall, color = statusColorFor(RiskLevel.WARNING))
                         }
                         result.findings.forEach { f ->
                             Surface(

@@ -28,11 +28,15 @@ import com.example.security.engine.FolderScanProgress
 import com.example.security.engine.HomographAnalysisResult
 import com.example.security.engine.HomographTyposquatAnalyzer
 import com.example.security.engine.IntegritySnapshotSummary
+import com.example.security.engine.PasswordHealthResult
+import com.example.security.engine.PasswordLeakChecker
 import com.example.security.engine.RansomwareCanaryEngine
 import com.example.security.engine.SecurityRadarEngine
 import com.example.security.engine.StorageVolumeScanner
 import com.example.security.engine.StorageVolumeSummary
 import com.example.security.engine.UrlPhishingAnalyzer
+import com.example.security.engine.WifiSecurityAuditor
+import com.example.security.engine.WifiSecurityReport
 import com.example.security.firewall.FirewallLiveState
 import com.example.security.firewall.FirewallStateBus
 import com.example.security.firewall.SecurityFirewallVpnService
@@ -67,6 +71,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     private val fileScanner = FileSecurityScanner(application)
     private val storageScanner = StorageVolumeScanner(application)
     private val postureAuditor = DevicePostureAuditor(application)
+    private val wifiAuditor = WifiSecurityAuditor(application)
     private val integrityMonitor = AppIntegrityMonitor(application)
     private val canaryEngine = RansomwareCanaryEngine(application)
 
@@ -83,6 +88,15 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     private val _homographResult = MutableStateFlow<HomographAnalysisResult?>(null)
     val homographResult: StateFlow<HomographAnalysisResult?> = _homographResult.asStateFlow()
+
+    private val _wifiSecurityReport = MutableStateFlow(wifiAuditor.inspect())
+    val wifiSecurityReport: StateFlow<WifiSecurityReport> = _wifiSecurityReport.asStateFlow()
+
+    private val _passwordHealthResult = MutableStateFlow<PasswordHealthResult?>(null)
+    val passwordHealthResult: StateFlow<PasswordHealthResult?> = _passwordHealthResult.asStateFlow()
+
+    private val _isCheckingPasswordBreach = MutableStateFlow(false)
+    val isCheckingPasswordBreach: StateFlow<Boolean> = _isCheckingPasswordBreach.asStateFlow()
 
     val settings: StateFlow<SecuritySettings> = repository.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -149,6 +163,9 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     private val _urlCheckResult = MutableStateFlow<UrlCheckResult?>(null)
     val urlCheckResult: StateFlow<UrlCheckResult?> = _urlCheckResult.asStateFlow()
+
+    private val _isCheckingUrl = MutableStateFlow(false)
+    val isCheckingUrl: StateFlow<Boolean> = _isCheckingUrl.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -333,6 +350,32 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     fun refreshDeviceAudit() {
         viewModelScope.launch {
             _deviceAuditItems.value = postureAuditor.runAudit()
+            _wifiSecurityReport.value = wifiAuditor.inspect()
+        }
+    }
+
+    fun refreshWifiInspection() {
+        viewModelScope.launch {
+            _wifiSecurityReport.value = wifiAuditor.inspect()
+        }
+    }
+
+    fun auditPassword(password: String, checkOnline: Boolean) {
+        if (password.isEmpty()) {
+            _passwordHealthResult.value = PasswordLeakChecker.evaluateOffline("")
+            return
+        }
+        if (!checkOnline) {
+            _passwordHealthResult.value = PasswordLeakChecker.evaluateOffline(password)
+            return
+        }
+        viewModelScope.launch {
+            _isCheckingPasswordBreach.value = true
+            try {
+                _passwordHealthResult.value = PasswordLeakChecker.checkBreachKAnonymity(password)
+            } finally {
+                _isCheckingPasswordBreach.value = false
+            }
         }
     }
 
@@ -559,6 +602,102 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun scanMediaUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            if (!repository.settingsFlow.first().manualFileScanEnabled) {
+                _statusMessage.value = "ميزة الفحص اليدوي للملفات والوسائط متوقفة حالياً — قم بتفعيلها أولاً."
+                return@launch
+            }
+            val start = System.currentTimeMillis()
+            val label = "الصور والفيديوهات (${uris.size} ملف)"
+            var scanned = 0
+            var threats = 0
+            var warnings = 0
+            var skipped = 0
+            val flagged = mutableListOf<FileScanResult>()
+
+            _folderScanProgress.value = FolderScanProgress(
+                isScanning = true,
+                folderLabel = label,
+                currentFileName = "تحليل الصور والفيديوهات بحثاً عن حمولات ملغومة...",
+            )
+
+            uris.forEach { uri ->
+                scanned++
+                try {
+                    val res = fileScanner.scanUri(uri)
+                    when (res.riskLevel) {
+                        RiskLevel.CRITICAL -> {
+                            threats++
+                            flagged.add(res)
+                        }
+                        RiskLevel.WARNING -> {
+                            warnings++
+                            flagged.add(res)
+                        }
+                        RiskLevel.SAFE -> Unit
+                    }
+                    _folderScanProgress.value = FolderScanProgress(
+                        isScanning = true,
+                        scannedFiles = scanned,
+                        currentFileName = res.fileName,
+                        threatsFound = threats,
+                        warningsFound = warnings,
+                        folderLabel = label,
+                        flaggedResults = flagged.toList(),
+                        skippedUnreadableCount = skipped,
+                    )
+                } catch (_: Exception) {
+                    skipped++
+                }
+            }
+
+            _folderScanProgress.value = FolderScanProgress(
+                isScanning = false,
+                scannedFiles = scanned,
+                currentFileName = "اكتمل فحص $scanned ملف وسائط",
+                threatsFound = threats,
+                warningsFound = warnings,
+                folderLabel = label,
+                flaggedResults = flagged.toList(),
+                skippedUnreadableCount = skipped,
+            )
+
+            repository.insertScanRecord(
+                ScanRecordEntity(
+                    scanType = "FILE",
+                    timestampMillis = System.currentTimeMillis(),
+                    totalScanned = scanned,
+                    highRiskCount = threats,
+                    warningCount = warnings,
+                    durationMillis = System.currentTimeMillis() - start,
+                    summary = if (threats + warnings == 0) {
+                        "فحص وسائط سليم ($scanned صورة/فيديو)"
+                    } else {
+                        "فحص وسائط: رُصد $threats ملف ملغوم و$warnings تحذير"
+                    },
+                )
+            )
+
+            _statusMessage.value = if (threats + warnings == 0) {
+                "اكتمل فحص $scanned صورة/فيديو — جميع الوسائط سليمة."
+            } else {
+                if (repository.settingsFlow.first().notificationsEnabled) {
+                    ThreatAlertNotifier.notifyFileOrFolderThreat(
+                        context = app,
+                        targetName = "الوسائط المحددة",
+                        riskLevel = if (threats > 0) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        reason = flagged.firstOrNull()?.findings?.firstOrNull()?.titleAr ?: "رُصدت وسائط مشبوهة",
+                        isFolder = true,
+                        flaggedCount = threats + warnings,
+                    )
+                }
+                "تحذير: تم رصد $threats ملف ملغوم و$warnings تحذير داخل الوسائط!"
+            }
+        }
+    }
+
     fun removeSavedStorageUri(uriString: String) {
         viewModelScope.launch {
             repository.removeSavedStorageUri(uriString)
@@ -681,6 +820,52 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun deleteAllFlaggedFiles(files: List<FileScanResult>) {
+        val removable = files.filter { !it.sourceUri.isNullOrBlank() }
+        if (removable.isEmpty()) {
+            _statusMessage.value = "لا توجد ملفات فعلية قابلة للحذف في القائمة الحالية."
+            return
+        }
+        viewModelScope.launch {
+            val uris = removable.mapNotNull { it.sourceUri }
+            val (deletedCount, failedCount) = fileScanner.deleteThreatFiles(uris)
+            if (deletedCount > 0) {
+                val removedSet = uris.toSet()
+                if (removedSet.contains(_lastFileResult.value?.sourceUri)) {
+                    _lastFileResult.value = null
+                }
+                val currentFolder = _folderScanProgress.value
+                val remaining = currentFolder.flaggedResults.filterNot {
+                    it.sourceUri != null && removedSet.contains(it.sourceUri) && failedCount == 0
+                }
+                _folderScanProgress.value = currentFolder.copy(
+                    flaggedResults = if (failedCount == 0) emptyList() else remaining,
+                    threatsFound = if (failedCount == 0) 0 else remaining.count { it.riskLevel == RiskLevel.CRITICAL },
+                    warningsFound = if (failedCount == 0) 0 else remaining.count { it.riskLevel == RiskLevel.WARNING },
+                )
+                removable.forEach { repository.deleteQuarantinedItem("file:${it.sha256}") }
+                repository.insertScanRecord(
+                    ScanRecordEntity(
+                        scanType = "FILE",
+                        timestampMillis = System.currentTimeMillis(),
+                        totalScanned = deletedCount,
+                        highRiskCount = 0,
+                        warningCount = 0,
+                        durationMillis = 0L,
+                        summary = "تنظيف جماعي: تم حذف $deletedCount ملف ضار نهائياً",
+                    )
+                )
+                _statusMessage.value = if (failedCount == 0) {
+                    "تم حذف جميع الملفات الضارة ($deletedCount ملف) نهائياً بنجاح."
+                } else {
+                    "تم حذف $deletedCount ملف، وتعذر حذف $failedCount ملف بسبب قيود الحماية."
+                }
+            } else {
+                _statusMessage.value = "تعذر حذف الملفات من المزود الحالي — تحقق من أذونات المجلد."
+            }
+        }
+    }
+
     fun restoreQuarantinedItem(itemKey: String) {
         viewModelScope.launch {
             val wasApp = !itemKey.startsWith("file:")
@@ -702,6 +887,26 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.setFirewallRule(appItem.packageName, appItem.appName, blocked)
             SecurityFirewallVpnService.reload(app)
+        }
+    }
+
+    fun blockAllRiskyAppsInFirewall() {
+        viewModelScope.launch {
+            val candidates = firewallApps.value.filter {
+                !it.isSystemApp &&
+                    it.hasInternetPermission &&
+                    !it.isBlocked &&
+                    it.riskLevel != RiskLevel.SAFE
+            }
+            if (candidates.isEmpty()) {
+                _statusMessage.value = "جميع التطبيقات عالية الخطورة والمشبوهة محظورة مسبقاً أو لا توجد تطبيقات مشبوهة."
+                return@launch
+            }
+            candidates.forEach { item ->
+                repository.setFirewallRule(item.packageName, item.appName, isBlocked = true)
+            }
+            SecurityFirewallVpnService.reload(app)
+            _statusMessage.value = "تم حظر الإنترنت عن ${candidates.size} تطبيق مشبوه / عالي الخطورة."
         }
     }
 
@@ -750,6 +955,14 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
             return
         }
         _urlCheckResult.value = UrlPhishingAnalyzer.analyze(rawUrl)
+        viewModelScope.launch {
+            _isCheckingUrl.value = true
+            try {
+                _urlCheckResult.value = UrlPhishingAnalyzer.analyzeLive(rawUrl)
+            } finally {
+                _isCheckingUrl.value = false
+            }
+        }
     }
 
     fun captureIntegrityBaseline() {
@@ -802,8 +1015,22 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     fun armCanaryTraps() {
         viewModelScope.launch {
+            repository.setRansomwareCanaryEnabled(true)
             _canaryReport.value = canaryEngine.armCanaryTraps()
             _statusMessage.value = "تم نشر وتفعيل 3 فخاخ فدية (Canary) بنجاح."
+        }
+    }
+
+    fun armCanaryInSharedFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            repository.setRansomwareCanaryEnabled(true)
+            val (ok, report) = canaryEngine.armSharedFolderCanary(treeUri)
+            _canaryReport.value = report
+            _statusMessage.value = if (ok) {
+                "تم زرع فخ فدية حقيقي داخل المجلد المشترك لحماية ملفاتك من التشفير."
+            } else {
+                "تعذر إنشاء فخ الفدية في هذا المجلد — تأكد من منح صلاحية الكتابة عبر منتقي النظام."
+            }
         }
     }
 

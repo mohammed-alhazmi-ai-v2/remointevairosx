@@ -30,6 +30,8 @@ enum class SecurityTab(
 enum class ToolSection(val labelAr: String) {
     OVERVIEW("الأدوات"),
     RADAR_LAB("خريطة الهجوم الصامت"),
+    WIFI_INSPECTOR("فاحص Wi-Fi والشبكة"),
+    BREACH_CHECK("فاحص كلمات المرور والتسريب"),
     CANARY_TRAP("فخاخ الفدية الطُعم"),
     HOMOGRAPH_LAB("مختبر الخداع البصري"),
     DEVICE_AUDIT("فحص الجهاز"),

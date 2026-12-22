@@ -84,6 +84,57 @@ class AutoScanJobService : JobService() {
                         )
                     }
                 }
+
+                // Automatic deep scan of user-authorized saved folders & SD cards
+                if (settings.savedStorageUris.isNotEmpty()) {
+                    val volScanner = com.example.security.engine.StorageVolumeScanner(applicationContext)
+                    var totalFolderFiles = 0
+                    var folderThreats = 0
+                    var folderWarnings = 0
+                    var topFolderReason: String? = null
+                    settings.savedStorageUris.take(4).forEach { uriStr ->
+                        try {
+                            val prog = volScanner.scanDocumentTree(
+                                treeUri = android.net.Uri.parse(uriStr),
+                                maxFiles = 100,
+                            ) {}
+                            totalFolderFiles += prog.scannedFiles
+                            folderThreats += prog.threatsFound
+                            folderWarnings += prog.warningsFound
+                            if (topFolderReason == null) {
+                                topFolderReason = prog.flaggedResults.firstOrNull()?.findings?.firstOrNull()?.titleAr
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    if (totalFolderFiles > 0) {
+                        app.repository.insertScanRecord(
+                            ScanRecordEntity(
+                                scanType = "FOLDER",
+                                timestampMillis = System.currentTimeMillis(),
+                                totalScanned = totalFolderFiles,
+                                highRiskCount = folderThreats,
+                                warningCount = folderWarnings,
+                                durationMillis = 0L,
+                                summary = if (folderThreats + folderWarnings == 0) {
+                                    "فحص تلقائي للمجلدات المحفوظة ($totalFolderFiles ملف) — سليم"
+                                } else {
+                                    "فحص تلقائي للمجلدات: رُصد $folderThreats تهديد و$folderWarnings تحذير"
+                                },
+                            )
+                        )
+                        if (settings.notificationsEnabled && (folderThreats + folderWarnings > 0)) {
+                            ThreatAlertNotifier.notifyFileOrFolderThreat(
+                                context = applicationContext,
+                                targetName = "المجلدات المحفوظة",
+                                riskLevel = if (folderThreats > 0) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                                reason = topFolderReason ?: "رُصدت ملفات مشبوهة أثناء الفحص التلقائي للمجلدات.",
+                                isFolder = true,
+                                flaggedCount = folderThreats + folderWarnings,
+                            )
+                        }
+                    }
+                }
                 if (settings.notificationsEnabled) {
                     if (critical + warnings > 0) {
                         ThreatAlertNotifier.notifyAutoScanThreats(

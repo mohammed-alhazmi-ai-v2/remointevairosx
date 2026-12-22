@@ -92,6 +92,7 @@ fun FirewallScreen(
     firewallApps: List<FirewallAppItem>,
     firewallEvents: List<FirewallEventEntity>,
     onToggleAppRule: (FirewallAppItem, Boolean) -> Unit,
+    onBlockAllRisky: () -> Unit,
     onToggleLockdown: (Boolean) -> Unit,
     onTogglePersistent: (Boolean) -> Unit,
     onClearEvents: () -> Unit,
@@ -343,6 +344,24 @@ fun FirewallScreen(
                             selected = filter == f,
                             onClick = { filter = f },
                             label = { Text(f.labelAr, style = MaterialTheme.typography.labelMedium) },
+                        )
+                    }
+                }
+                val unblockedRiskyCount = remember(firewallApps) {
+                    firewallApps.count { !it.isSystemApp && it.hasInternetPermission && !it.isBlocked && it.riskLevel != RiskLevel.SAFE }
+                }
+                if (unblockedRiskyCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onBlockAllRisky,
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("firewall_block_risky_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Rounded.Block, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = if (s.isArabic) "حظر الإنترنت عن كل التطبيقات المشبوهة ($unblockedRiskyCount)" else "Block All Risky Apps ($unblockedRiskyCount)",
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }

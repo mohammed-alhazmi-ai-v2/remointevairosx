@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Refresh
@@ -281,10 +285,16 @@ fun CanaryTrapView(
     report: CanaryTrapReport,
     onBack: () -> Unit,
     onArm: () -> Unit,
+    onArmSharedFolder: (Uri) -> Unit,
     onCheck: () -> Unit,
     onDisarm: () -> Unit,
     onTriggerPanic: () -> Unit,
 ) {
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) onArmSharedFolder(uri)
+    }
     val level = when (report.overallStatus) {
         CanaryTrapStatus.INTACT -> RiskLevel.SAFE
         CanaryTrapStatus.UNARMED -> RiskLevel.WARNING
@@ -376,6 +386,15 @@ fun CanaryTrapView(
                             }
                         }
                     }
+                    OutlinedButton(
+                        onClick = { folderPicker.launch(null) },
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("arm_shared_canary_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("زرع فخ حقيقي في مجلد مشترك (Download / SD)")
+                    }
                     if (report.overallStatus == CanaryTrapStatus.BREACHED) {
                         Button(
                             onClick = onTriggerPanic,
@@ -389,7 +408,7 @@ fun CanaryTrapView(
                 }
             }
         }
-        items(report.files, key = { it.fileName }) { file ->
+        items(report.files, key = { "${it.locationLabel}_${it.fileName}" }) { file ->
             val fLevel = if (file.currentStatus == CanaryTrapStatus.INTACT) RiskLevel.SAFE else RiskLevel.CRITICAL
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -409,7 +428,7 @@ fun CanaryTrapView(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(file.fileName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("SHA-256: ${file.expectedHashPrefix}…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${file.locationLabel} • SHA-256: ${file.expectedHashPrefix}…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     RiskBadge(level = fLevel, customLabel = file.currentStatus.labelAr)
                 }

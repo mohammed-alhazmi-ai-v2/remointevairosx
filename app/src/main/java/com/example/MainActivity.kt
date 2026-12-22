@@ -271,11 +271,15 @@ private fun SecurityShieldRoot(
     val deviceAuditItems by viewModel.deviceAuditItems.collectAsStateWithLifecycle()
     val permissionCategories by viewModel.permissionCategories.collectAsStateWithLifecycle()
     val urlCheckResult by viewModel.urlCheckResult.collectAsStateWithLifecycle()
+    val isCheckingUrl by viewModel.isCheckingUrl.collectAsStateWithLifecycle()
     val integritySummary by viewModel.integritySummary.collectAsStateWithLifecycle()
     val clipboardResult by viewModel.clipboardResult.collectAsStateWithLifecycle()
     val attackSurfaceReport by viewModel.attackSurfaceReport.collectAsStateWithLifecycle()
     val canaryReport by viewModel.canaryReport.collectAsStateWithLifecycle()
     val homographResult by viewModel.homographResult.collectAsStateWithLifecycle()
+    val wifiSecurityReport by viewModel.wifiSecurityReport.collectAsStateWithLifecycle()
+    val passwordHealthResult by viewModel.passwordHealthResult.collectAsStateWithLifecycle()
+    val isCheckingPasswordBreach by viewModel.isCheckingPasswordBreach.collectAsStateWithLifecycle()
     val securityScore by viewModel.securityScore.collectAsStateWithLifecycle()
     val autoScanScheduled by viewModel.autoScanScheduled.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -511,6 +515,7 @@ private fun SecurityShieldRoot(
                         onStartScan = { viewModel.startScan(it) },
                         onCancelScan = { viewModel.cancelScan() },
                         onFileSelected = { viewModel.scanFileUri(it) },
+                        onMediaBatchSelected = { viewModel.scanMediaUris(it) },
                         onFolderSelected = { viewModel.scanFolderTreeUri(it, persistPermission = true) },
                         onRescanSavedFolder = { viewModel.scanFolderTreeUri(it, persistPermission = false) },
                         onRemoveSavedFolder = { viewModel.removeSavedStorageUri(it) },
@@ -518,6 +523,7 @@ private fun SecurityShieldRoot(
                         onQuarantineApp = { app, status -> viewModel.quarantineApp(app, status) },
                         onQuarantineFile = { viewModel.quarantineFile(it) },
                         onDeleteThreatFile = { viewModel.deleteThreatFile(it) },
+                        onDeleteAllThreatFiles = { viewModel.deleteAllFlaggedFiles(it) },
                         onAppsChangedAfterUninstall = { viewModel.refreshInstalledAppsAfterUninstall() },
                         modifier = Modifier.weight(1f),
                     )
@@ -527,6 +533,7 @@ private fun SecurityShieldRoot(
                         firewallApps = firewallApps,
                         firewallEvents = firewallEvents,
                         onToggleAppRule = { app, blocked -> viewModel.toggleFirewallRule(app, blocked) },
+                        onBlockAllRisky = { viewModel.blockAllRiskyAppsInFirewall() },
                         onToggleLockdown = { viewModel.toggleFirewallLockdown(it) },
                         onTogglePersistent = { viewModel.setPersistentFirewallEnabled(it) },
                         onClearEvents = { viewModel.clearFirewallEvents() },
@@ -543,22 +550,34 @@ private fun SecurityShieldRoot(
                         permissionCategories = permissionCategories,
                         quarantinedItems = quarantinedItems,
                         urlCheckResult = urlCheckResult,
+                        isCheckingUrl = isCheckingUrl,
                         integritySummary = integritySummary,
                         clipboardResult = clipboardResult,
                         attackSurfaceReport = attackSurfaceReport,
                         canaryReport = canaryReport,
                         homographResult = homographResult,
+                        wifiReport = wifiSecurityReport,
+                        passwordResult = passwordHealthResult,
+                        isCheckingPasswordBreach = isCheckingPasswordBreach,
                         onSetWebLinkProtection = { viewModel.setWebLinkProtectionEnabled(it) },
                         onSetRansomwareCanary = { viewModel.setRansomwareCanaryEnabled(it) },
                         onSetHomographDetector = { viewModel.setHomographDetectorEnabled(it) },
                         onSetClipboardGuard = { viewModel.setClipboardGuardEnabled(it) },
                         onSetIntegrityMonitor = { viewModel.setIntegrityMonitorEnabled(it) },
+                        onEnableDnsGuard = {
+                            viewModel.setDnsThreatGuardEnabled(true)
+                            activeToolSection = ToolSection.OVERVIEW
+                            currentTab = SecurityTab.FIREWALL
+                        },
                         onRefreshDeviceAudit = { viewModel.refreshDeviceAudit() },
+                        onRefreshWifiInspection = { viewModel.refreshWifiInspection() },
+                        onAuditPassword = { pwd, online -> viewModel.auditPassword(pwd, online) },
                         onCheckUrl = { viewModel.checkUrl(it) },
                         onCaptureBaseline = { viewModel.captureIntegrityBaseline() },
                         onRefreshIntegrity = { viewModel.refreshIntegrityComparison() },
                         onInspectClipboard = { viewModel.inspectClipboardText(it) },
                         onArmCanary = { viewModel.armCanaryTraps() },
+                        onArmSharedCanary = { viewModel.armCanaryInSharedFolder(it) },
                         onCheckCanary = { viewModel.checkCanaryTraps(silent = false) },
                         onDisarmCanary = { viewModel.disarmCanaryTraps() },
                         onAnalyzeHomograph = { viewModel.analyzeHomographUrl(it) },

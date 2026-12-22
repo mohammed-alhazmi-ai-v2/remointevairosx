@@ -23,7 +23,8 @@ class FileSecurityScanner(private val context: Context) {
      */
     suspend fun scanUri(uri: Uri): FileScanResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
-        var fileName = "ملف غير معروف"
+        var fileName = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "ملف غير معروف"
         var sizeBytes = 0L
 
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
@@ -31,7 +32,7 @@ class FileSecurityScanner(private val context: Context) {
                 if (cursor.moveToFirst()) {
                     val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
+                    if (nameIdx >= 0) fileName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: fileName
                     if (sizeIdx >= 0) sizeBytes = cursor.getLong(sizeIdx)
                 }
             }
@@ -40,9 +41,10 @@ class FileSecurityScanner(private val context: Context) {
         val sha256Digest = MessageDigest.getInstance("SHA-256")
         val md5Digest = MessageDigest.getInstance("MD5")
         val sampleBytes = ByteArrayOutputStream()
+        val boundedWindow = ByteArrayOutputStream()
+        val tailRing = MediaDocumentForensics.TailRingBuffer(TAIL_RING_BYTES)
         val sampleFreq = IntArray(256)
         var totalRead = 0L
-        val maxSampleBytes = 64 * 1024
 
         resolver.openInputStream(uri)?.use { stream ->
             val buffer = ByteArray(16 * 1024)
@@ -50,10 +52,15 @@ class FileSecurityScanner(private val context: Context) {
             while (bytesRead > 0) {
                 sha256Digest.update(buffer, 0, bytesRead)
                 md5Digest.update(buffer, 0, bytesRead)
-                if (sampleBytes.size() < maxSampleBytes) {
-                    val take = minOf(bytesRead, maxSampleBytes - sampleBytes.size())
+                if (sampleBytes.size() < MAX_HEAD_SAMPLE_BYTES) {
+                    val take = minOf(bytesRead, MAX_HEAD_SAMPLE_BYTES - sampleBytes.size())
                     sampleBytes.write(buffer, 0, take)
                 }
+                if (boundedWindow.size() < MAX_FORENSICS_WINDOW_BYTES) {
+                    val takeWin = minOf(bytesRead, MAX_FORENSICS_WINDOW_BYTES - boundedWindow.size())
+                    boundedWindow.write(buffer, 0, takeWin)
+                }
+                tailRing.append(buffer, 0, bytesRead)
                 if (totalRead < 512L * 1024L) {
                     for (i in 0 until bytesRead) {
                         sampleFreq[buffer[i].toInt() and 0xFF]++
@@ -68,19 +75,32 @@ class FileSecurityScanner(private val context: Context) {
         val sha256 = sha256Digest.digest().joinToString("") { "%02x".format(it) }
         val md5 = md5Digest.digest().joinToString("") { "%02x".format(it) }
         val sample = sampleBytes.toByteArray()
+        val tailBytes = tailRing.toByteArray()
+        val windowBytes = boundedWindow.toByteArray()
         val entropy = calculateShannonEntropy(sampleFreq)
         val fileType = detectMagicType(sample, fileName)
         val isZipLike = sample.size >= 4 &&
             sample[0] == 0x50.toByte() && sample[1] == 0x4B.toByte() &&
             sample[2] == 0x03.toByte() && sample[3] == 0x04.toByte()
         val archiveAudit = when {
-            !isZipLike -> ArchiveAuditOutcome(emptyList(), null)
+            !isZipLike -> ArchiveAuditOutcome(emptyList(), emptyList(), emptyList(), null)
             sizeBytes > MAX_ARCHIVE_INSPECT_BYTES -> ArchiveAuditOutcome(
                 payloads = emptyList(),
+                apkIndicators = emptyList(),
+                archiveSecurityFindings = emptyList(),
                 limitNote = "تم حساب SHA-256 وMD5 للملف كاملاً، وتُستثنى الأرشيفات الأكبر من 40 MB من فك الفحص الداخلي للمحتويات.",
             )
             else -> inspectEmbeddedArchivePayloads(uri, fileName)
         }
+
+        val mediaAndPdfOutcome = MediaDocumentForensics.inspectMediaAndPdf(
+            fileName = fileName,
+            mimeType = mimeType,
+            totalBytes = sizeBytes,
+            head = sample,
+            tail = tailBytes,
+            boundedWindow = windowBytes,
+        )
 
         evaluateAnalysis(
             fileName = fileName,
@@ -93,28 +113,55 @@ class FileSecurityScanner(private val context: Context) {
             entropy = entropy,
             sourceUri = uri.toString(),
             embeddedPayloads = archiveAudit.payloads,
+            apkIndicators = archiveAudit.apkIndicators,
+            archiveSecurityFindings = archiveAudit.archiveSecurityFindings,
+            mediaPdfFindings = mediaAndPdfOutcome.findings,
             archiveLimitNote = archiveAudit.limitNote,
         )
     }
 
     private data class ArchiveAuditOutcome(
         val payloads: List<String>,
+        val apkIndicators: List<RiskFinding>,
+        val archiveSecurityFindings: List<RiskFinding>,
         val limitNote: String?,
     )
 
     private fun inspectEmbeddedArchivePayloads(uri: Uri, fileName: String): ArchiveAuditOutcome {
         val found = mutableListOf<String>()
-        val isApk = fileName.lowercase().endsWith(".apk")
+        val apkIndicators = mutableListOf<RiskFinding>()
+        val archiveFindings = mutableListOf<RiskFinding>()
+        val lowerFileName = fileName.lowercase()
+        val isApk = lowerFileName.endsWith(".apk")
+        val isOoxml = lowerFileName.endsWith(".docx") || lowerFileName.endsWith(".xlsx") ||
+            lowerFileName.endsWith(".pptx") || lowerFileName.endsWith(".docm") || lowerFileName.endsWith(".xlsm")
         var entryCapReached = false
         var readFailed = false
+        var hasZipSlip = false
+        val matchedTitles = mutableSetOf<String>()
         try {
             context.contentResolver.openInputStream(uri)?.use { raw ->
                 ZipInputStream(raw.buffered(16 * 1024)).use { zip ->
                     var entry = zip.nextEntry
                     var checked = 0
                     while (entry != null && checked < MAX_ARCHIVE_ENTRIES) {
-                        val name = entry.name.lowercase()
+                        val rawName = entry.name
+                        val name = rawName.lowercase()
                         checked++
+
+                        // ZipSlip Path Traversal check
+                        if (!hasZipSlip && (rawName.contains("../") || rawName.contains("..\\") || rawName.startsWith("/"))) {
+                            hasZipSlip = true
+                            archiveFindings.add(
+                                RiskFinding(
+                                    titleAr = "ثغرة اختراق مسارات داخل الأرشيف (ZipSlip)",
+                                    detailAr = "يحتوي الأرشيف على مسار خطر ($rawName) قد يحاول استبدال ملفات النظام عند فك الضغط.",
+                                    severity = RiskLevel.CRITICAL,
+                                    points = 92,
+                                )
+                            )
+                        }
+
                         if (!entry.isDirectory) {
                             val suspiciousExt = name.endsWith(".apk") || name.endsWith(".dex") ||
                                 name.endsWith(".sh") || name.endsWith(".exe") ||
@@ -125,6 +172,41 @@ class FileSecurityScanner(private val context: Context) {
                                 name.startsWith("res/raw/")
                             if (suspiciousExt && inDropperPath) {
                                 found.add(name.substringAfterLast("/"))
+                            }
+
+                            // OOXML Macro / ActiveX inspection (.docx/.xlsx/.pptx)
+                            if (isOoxml && ThreatSignatureDatabase.ooxmlExploitEntries.any { name.contains(it) }) {
+                                if (matchedTitles.add("ooxml_macro")) {
+                                    archiveFindings.add(
+                                        RiskFinding(
+                                            titleAr = "وحدات ماكرو أو كائنات نشطة داخل مستند Office",
+                                            detailAr = "يحتوي المستند على ($rawName)؛ قد تُستغل لتنفيذ أوامر عند تفعيل التحرير.",
+                                            severity = RiskLevel.CRITICAL,
+                                            points = 76,
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Pre-install APK capability & DEX trojan inspection
+                            val inspectBinaryStrings = isApk && (
+                                name == "androidmanifest.xml" ||
+                                    (name.startsWith("classes") && name.endsWith(".dex"))
+                                )
+                            if (inspectBinaryStrings) {
+                                val text = readEntryAsAsciiLowerStripNulls(zip, MAX_APK_ENTRY_INSPECT_BYTES)
+                                ThreatSignatureDatabase.apkBinaryIndicators.forEach { (needle, title, sev) ->
+                                    if (text.contains(needle) && matchedTitles.add(title)) {
+                                        apkIndicators.add(
+                                            RiskFinding(
+                                                titleAr = title,
+                                                detailAr = "تم رصد هذا المؤشر داخل ملف ($name) قبل التثبيت.",
+                                                severity = sev,
+                                                points = if (sev == RiskLevel.CRITICAL) 75 else 40,
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                         zip.closeEntry()
@@ -141,14 +223,38 @@ class FileSecurityScanner(private val context: Context) {
         val note = when {
             readFailed -> "تم فحص البصمات الرقمية الكاملة SHA-256/MD5، لكن تعذر إكمال فك الأرشيف الداخلي (قد يكون محمياً أو تالفاً)."
             entryCapReached -> "تم فحص أول $MAX_ARCHIVE_ENTRIES مدخل داخل الأرشيف فقط إلى جانب SHA-256/MD5 الكامل."
-            else -> "يشمل الفحص: بصمة SHA-256/MD5 كاملة + فحص المحتوى (أول 64 KB) + العشوائية (512 KB) + أول $MAX_ARCHIVE_ENTRIES مدخل داخل الأرشيف."
+            isApk -> "يشمل فحص APK: SHA-256/MD5 الكامل + فحص AndroidManifest.xml وclasses.dex + كشف ZipSlip والحمولات المخفية."
+            else -> "يشمل الفحص: بصمة SHA-256/MD5 كاملة + فحص الماكرو وZipSlip + فحص الترويسات والأحشاء."
         }
-        return ArchiveAuditOutcome(found.distinct(), note)
+        return ArchiveAuditOutcome(found.distinct(), apkIndicators, archiveFindings, note)
+    }
+
+    private fun readEntryAsAsciiLowerStripNulls(zip: ZipInputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - total)
+            val n = zip.read(buf, 0, toRead)
+            if (n <= 0) break
+            for (i in 0 until n) {
+                val b = buf[i].toInt() and 0xFF
+                if (b != 0) {
+                    out.write(b)
+                }
+            }
+            total += n
+        }
+        return String(out.toByteArray(), Charsets.ISO_8859_1).lowercase()
     }
 
     private companion object {
         const val MAX_ARCHIVE_INSPECT_BYTES = 40L * 1024L * 1024L
         const val MAX_ARCHIVE_ENTRIES = 600
+        const val MAX_APK_ENTRY_INSPECT_BYTES = 2 * 1024 * 1024
+        const val MAX_HEAD_SAMPLE_BYTES = 64 * 1024
+        const val MAX_FORENSICS_WINDOW_BYTES = 2 * 1024 * 1024
+        const val TAIL_RING_BYTES = 256 * 1024
     }
 
     /**
@@ -175,6 +281,15 @@ class FileSecurityScanner(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    suspend fun deleteThreatFiles(sourceUris: List<String>): Pair<Int, Int> {
+        var deleted = 0
+        var failed = 0
+        sourceUris.distinct().forEach { uriStr ->
+            if (deleteThreatFile(uriStr)) deleted++ else failed++
+        }
+        return deleted to failed
     }
 
     /** Executes a real engine self-test against the industry-standard EICAR verification string. */
@@ -211,6 +326,9 @@ class FileSecurityScanner(private val context: Context) {
         entropy: Double,
         sourceUri: String?,
         embeddedPayloads: List<String> = emptyList(),
+        apkIndicators: List<RiskFinding> = emptyList(),
+        archiveSecurityFindings: List<RiskFinding> = emptyList(),
+        mediaPdfFindings: List<RiskFinding> = emptyList(),
         archiveLimitNote: String? = null,
     ): FileScanResult {
         val findings = mutableListOf<RiskFinding>()
@@ -401,16 +519,45 @@ class FileSecurityScanner(private val context: Context) {
             )
         }
 
+        // 7. Deep pre-install APK capability & DEX indicators
+        if (apkIndicators.isNotEmpty()) {
+            val criticalCount = apkIndicators.count { it.severity == RiskLevel.CRITICAL }
+            if (criticalCount >= 2 || (criticalCount >= 1 && apkIndicators.size >= 3)) {
+                level = RiskLevel.CRITICAL
+            } else if (level == RiskLevel.SAFE) {
+                level = RiskLevel.WARNING
+            }
+            findings.addAll(apkIndicators)
+        }
+
+        // 8. ZipSlip / OOXML Macro findings
+        if (archiveSecurityFindings.isNotEmpty()) {
+            archiveSecurityFindings.forEach { f ->
+                if (f.severity == RiskLevel.CRITICAL) level = RiskLevel.CRITICAL
+                else if (level == RiskLevel.SAFE) level = RiskLevel.WARNING
+            }
+            findings.addAll(archiveSecurityFindings)
+        }
+
+        // 9. Polyglot Media (Images/Videos/SVG) & Weaponized PDF Forensics
+        if (mediaPdfFindings.isNotEmpty()) {
+            mediaPdfFindings.forEach { f ->
+                if (f.severity == RiskLevel.CRITICAL) level = RiskLevel.CRITICAL
+                else if (level == RiskLevel.SAFE) level = RiskLevel.WARNING
+            }
+            findings.addAll(mediaPdfFindings)
+        }
+
         val (verdictTitle, verdictDetail) = when (level) {
             RiskLevel.CRITICAL -> "تم اكتشاف تهديد أو توقيع خطر!" to
                 "لا تقم بفتح أو تثبيت هذا الملف. يمكنك حذفه نهائياً من جهازك الآن أو تسجيل بصمته في الحجر الصحي."
             RiskLevel.WARNING -> "الملف يتطلب حذراً قبل الفتح" to
                 "تم رصد مؤشرات تستدعي التحقق من مصدر الملف قبل التعامل معه، ويمكنك حذفه إن لم تثق به."
-            RiskLevel.SAFE -> "الملف سليم وفق الفحص المحلي" to
-                "لم يتم العثور على بصمات تهديد أو ترويسات تنفيذية مموهة."
+            RiskLevel.SAFE -> "الملف سليم وفق الفحص المحلي العميق" to
+                "تم فحص البصمات الرقمية، الترويسات، وبنية الوسائط/المستندات ولم تُرصد حمولات خبيثة."
         }
 
-        val scopeNote = archiveLimitNote ?: "نطاق الفحص: SHA-256 وMD5 كاملان + فحص الأنماط النصية (64 KB) + العشوائية (512 KB)."
+        val scopeNote = archiveLimitNote ?: "نطاق الفحص: SHA-256 وMD5 كاملان + فحص الذيل والمغلفات (Polyglot) + الوسائط والوثائق (2 MB)."
 
         return FileScanResult(
             fileName = fileName,
@@ -467,6 +614,12 @@ class FileSecurityScanner(private val context: Context) {
             if (header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
                 header[2] == 'F'.code.toByte()
             ) return "صورة GIF"
+            if (header.size >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+                header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+            ) return "فيديو / وسائط MP4/MOV"
+            if (header[0] == 0x1A.toByte() && header[1] == 0x45.toByte() &&
+                header[2] == 0xDF.toByte() && header[3] == 0xA3.toByte()
+            ) return "فيديو MKV/WebM"
         }
         return if (fileName.lowercase().endsWith(".txt")) "ملف نصي" else "بيانات ثنائية عامة"
     }

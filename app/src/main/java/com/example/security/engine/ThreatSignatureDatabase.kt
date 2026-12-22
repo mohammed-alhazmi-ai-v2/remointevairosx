@@ -3,7 +3,7 @@ package com.example.security.engine
 import com.example.security.model.RiskLevel
 
 object ThreatSignatureDatabase {
-    const val DB_VERSION = "2026.12.21-R3"
+    const val DB_VERSION = "2026.12.21-R4"
     const val LAST_UPDATED_LABEL = "21 ديسمبر 2026"
 
     /** Standard EICAR anti-malware test file string (harmless industry verification standard). */
@@ -264,8 +264,69 @@ object ThreatSignatureDatabase {
         "instagram", "telegram", "binance", "amazon", "bank", "stc", "rajhi",
     )
 
+    val officialBrandPackages: Map<String, List<String>> = mapOf(
+        "whatsapp" to listOf("com.whatsapp"),
+        "telegram" to listOf("org.telegram.", "tw.nekomimi."),
+        "paypal" to listOf("com.paypal."),
+        "instagram" to listOf("com.instagram."),
+        "facebook" to listOf("com.facebook."),
+        "binance" to listOf("com.binance."),
+        "google" to listOf("com.google.", "com.android."),
+        "microsoft" to listOf("com.microsoft."),
+        "amazon" to listOf("com.amazon."),
+        "rajhi" to listOf("com.alrajhi", "com.rajhi"),
+        "stc" to listOf("com.stc.", "sa.com.stc"),
+    )
+
+    /** Deep pre-install APK binary XML / DEX capability & trojan indicators. */
+    val apkBinaryIndicators: List<Triple<String, String, RiskLevel>> = listOf(
+        Triple("bind_accessibility_service", "يطلب خدمة إمكانية الوصول (خطر تروجان مصرفي)", RiskLevel.CRITICAL),
+        Triple("bind_device_admin", "يطلب صلاحية مسؤول الجهاز (منع الإزالة/فدية)", RiskLevel.CRITICAL),
+        Triple("bind_notification_listener_service", "يعترض الإشعارات ورموز OTP", RiskLevel.CRITICAL),
+        Triple("inmemorydexclassloader", "يحمل شفرة تنفيذية مباشرة بالذاكرة (Fileless Malware)", RiskLevel.CRITICAL),
+        Triple("dexclassloader", "تحميل ديناميكي لحزم DEX خارجية (Dropper)", RiskLevel.WARNING),
+        Triple("sendtextmessage", "إرسال رسائل SMS برمجياً بالخلفية", RiskLevel.CRITICAL),
+        Triple("/system/xbin/su", "استدعاء ثنائي الجذر (Root Exploit)", RiskLevel.CRITICAL),
+        Triple("request_install_packages", "يطلب تثبيت حزم APK أخرى", RiskLevel.WARNING),
+        Triple("system_alert_window", "يطلب الظهور فوق التطبيقات الأخرى", RiskLevel.WARNING),
+        Triple("stratum+tcp://", "مؤشر تعدين عملات خفي داخل الحزمة", RiskLevel.CRITICAL),
+    )
+
+    /** Script, webshell, and XSS indicators hidden inside images, SVG, EXIF metadata, or video containers. */
+    val mediaExploitIndicators: List<Triple<String, String, RiskLevel>> = listOf(
+        Triple("<?php", "كود PHP خبيث مدمج داخل وسائط (Polyglot Webshell)", RiskLevel.CRITICAL),
+        Triple("<script", "كود JavaScript مدمج داخل صورة أو ملف وسائط", RiskLevel.CRITICAL),
+        Triple("javascript:", "رابط تنفيذي javascript: مدمج في ملف وسائط/SVG", RiskLevel.CRITICAL),
+        Triple("<foreignobject", "عنصر SVG خطر يسمح بحقن HTML/Script", RiskLevel.CRITICAL),
+        Triple("onerror=", "معالج أحداث HTML/SVG مشبوه لتنفيذ شفرة تلقائياً", RiskLevel.CRITICAL),
+        Triple("onload=", "معالج تحميل تلقائي SVG/HTML مشبوه", RiskLevel.CRITICAL),
+        Triple("eval(atob(", "حمولة مشفرة داخل بيانات الصورة/الفيديو", RiskLevel.CRITICAL),
+        Triple("window.location", "توجيه متصفح خفي مدمج داخل ملف وسائط مزيف", RiskLevel.WARNING),
+        Triple("/bin/sh", "أمر Shell مدمج داخل ملف وسائط", RiskLevel.CRITICAL),
+        Triple("pm install", "أمر تثبيت صامت مدمج داخل ملف", RiskLevel.CRITICAL),
+    )
+
+    /** Weaponized PDF exploit & active-content indicators. */
+    val pdfExploitIndicators: List<Triple<String, String, RiskLevel>> = listOf(
+        Triple("/javascript", "ملف PDF يحتوي على كود JavaScript نشط", RiskLevel.CRITICAL),
+        Triple("/js", "ملف PDF يحتوي على مقطع JS تنفيذي", RiskLevel.WARNING),
+        Triple("/openaction", "تشغيل تلقائي فوري عند فتح PDF (OpenAction)", RiskLevel.CRITICAL),
+        Triple("/launch", "محاولة تشغيل برنامج خارجي من داخل PDF (Launch Action)", RiskLevel.CRITICAL),
+        Triple("/embeddedfile", "ملف مرفق مخفي داخل مستند PDF", RiskLevel.WARNING),
+        Triple("/richmedia", "محتوى RichMedia قابل للاستغلال داخل PDF", RiskLevel.WARNING),
+    )
+
+    /** Office OOXML macro & ActiveX payload entries inside .docx/.xlsx/.pptx. */
+    val ooxmlExploitEntries: List<String> = listOf(
+        "vbaproject.bin",
+        "activex/",
+        "embeddings/",
+    )
+
     fun totalRulesCount(): Int =
         malwareCategories.sumOf { it.rulesCount } + knownSignatureHashes.size +
             ransomwareFileExtensions.size + ransomwareNoteFilenames.size +
-            suspiciousScriptPatterns.size
+            suspiciousScriptPatterns.size + apkBinaryIndicators.size +
+            mediaExploitIndicators.size + pdfExploitIndicators.size +
+            ooxmlExploitEntries.size
 }

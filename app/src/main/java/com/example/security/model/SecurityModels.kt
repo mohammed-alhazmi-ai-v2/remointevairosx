@@ -37,6 +37,12 @@ data class AppAuditResult(
     val sha256Prefix: String,
     val lastUpdateTime: Long,
     val icon: Drawable? = null,
+    val signingCertSha256Prefix: String = "",
+    val isDebugSigned: Boolean = false,
+    val targetSdkVersion: Int = 0,
+    val exportedRiskCount: Int = 0,
+    val allowBackupExposed: Boolean = false,
+    val cleartextTrafficAllowed: Boolean = false,
 )
 
 data class FileScanResult(
@@ -73,6 +79,10 @@ data class UrlCheckResult(
     val riskScore: Int,
     val verdictAr: String,
     val findings: List<RiskFinding>,
+    val resolvedIp: String? = null,
+    val finalRedirectUrl: String? = null,
+    val dnsSecurityVerdictAr: String? = null,
+    val tlsSummaryAr: String? = null,
 )
 
 data class PermissionCategoryAudit(

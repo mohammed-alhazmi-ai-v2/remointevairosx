@@ -33,7 +33,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +82,12 @@ class SafeLinkActivity : ComponentActivity() {
 
         setContent {
             SecurityShieldTheme(darkTheme = isSystemInDarkTheme()) {
-                val result = remember(rawUrl) { UrlPhishingAnalyzer.analyze(rawUrl) }
+                var result by remember(rawUrl) { mutableStateOf(UrlPhishingAnalyzer.analyze(rawUrl)) }
+                LaunchedEffect(rawUrl) {
+                    if (rawUrl.isNotBlank()) {
+                        result = UrlPhishingAnalyzer.analyzeLive(rawUrl)
+                    }
+                }
                 val effectiveLevel = if (isApkDownload && result.riskLevel == RiskLevel.SAFE) {
                     RiskLevel.WARNING
                 } else {

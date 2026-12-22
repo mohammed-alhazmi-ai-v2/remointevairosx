@@ -47,6 +47,42 @@ class StorageMountReceiver : BroadcastReceiver() {
                     if (!granted) return@launch
                 }
 
+                var autoScannedFiles = 0
+                var autoThreats = 0
+                var autoWarnings = 0
+                var topReason: String? = null
+                if (settings.savedStorageUris.isNotEmpty()) {
+                    val volScanner = com.example.security.engine.StorageVolumeScanner(context.applicationContext)
+                    settings.savedStorageUris.take(3).forEach { uriStr ->
+                        try {
+                            val prog = volScanner.scanDocumentTree(
+                                treeUri = android.net.Uri.parse(uriStr),
+                                maxFiles = 80,
+                            ) {}
+                            autoScannedFiles += prog.scannedFiles
+                            autoThreats += prog.threatsFound
+                            autoWarnings += prog.warningsFound
+                            if (topReason == null) {
+                                topReason = prog.flaggedResults.firstOrNull()?.findings?.firstOrNull()?.titleAr
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                    if (autoScannedFiles > 0) {
+                        app.repository.insertScanRecord(
+                            com.example.data.local.ScanRecordEntity(
+                                scanType = "FOLDER",
+                                timestampMillis = System.currentTimeMillis(),
+                                totalScanned = autoScannedFiles,
+                                highRiskCount = autoThreats,
+                                warningCount = autoWarnings,
+                                durationMillis = 0L,
+                                summary = "فحص تلقائي عند تركيب الذاكرة: $autoScannedFiles ملف — $autoThreats تهديد",
+                            )
+                        )
+                    }
+                }
+
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra("open_tab", "scan")
@@ -59,15 +95,26 @@ class StorageMountReceiver : BroadcastReceiver() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
+                val (title, body) = when {
+                    autoThreats > 0 || autoWarnings > 0 -> {
+                        "تحذير: رُصدت ملفات ضارة على الذاكرة!" to
+                            "تم فحص $autoScannedFiles ملف تلقائياً ورُصد $autoThreats تهديد ($topReason). اضغط لفتح الفاحص وحذفها."
+                    }
+                    autoScannedFiles > 0 -> {
+                        "تم توصيل وفحص الذاكرة ($autoScannedFiles ملف سليم)" to
+                            "الذاكرة المحفوظة سليمة. إذا أوصلت بطاقة جديدة لأول مرة، اضغط لمنح إذن فحصها الكامل."
+                    }
+                    else -> {
+                        "تم توصيل ذاكرة خارجية جديدة" to
+                            "اضغط لفتح فاحص الذاكرة الخارجية في ريمو انتيفيروس والتحقق من خلوها من الملفات الضارة."
+                    }
+                }
+
                 val notif = NotificationCompat.Builder(context, SecurityShieldApp.CHANNEL_AUTOSCAN)
                     .setSmallIcon(android.R.drawable.ic_menu_save)
-                    .setContentTitle("تم توصيل ذاكرة خارجية جديدة")
-                    .setContentText("اضغط لفتح فاحص الذاكرة الخارجية في ريمو انتيفيروس والتحقق من خلوها من الملفات الضارة.")
-                    .setStyle(
-                        NotificationCompat.BigTextStyle().bigText(
-                            "اضغط لفتح فاحص الذاكرة الخارجية في ريمو انتيفيروس والتحقق من خلوها من الملفات الضارة."
-                        )
-                    )
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                     .setAutoCancel(true)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setContentIntent(pi)

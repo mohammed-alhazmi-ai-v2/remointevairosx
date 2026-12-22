@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Science
@@ -117,6 +119,7 @@ fun ScanScreen(
     onStartScan: (ScanMode) -> Unit,
     onCancelScan: () -> Unit,
     onFileSelected: (Uri) -> Unit,
+    onMediaBatchSelected: (List<Uri>) -> Unit,
     onFolderSelected: (Uri) -> Unit,
     onRescanSavedFolder: (Uri) -> Unit,
     onRemoveSavedFolder: (String) -> Unit,
@@ -124,6 +127,7 @@ fun ScanScreen(
     onQuarantineApp: (AppAuditResult, String) -> Unit,
     onQuarantineFile: (FileScanResult) -> Unit,
     onDeleteThreatFile: (FileScanResult) -> Unit,
+    onDeleteAllThreatFiles: (List<FileScanResult>) -> Unit,
     onAppsChangedAfterUninstall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -149,6 +153,12 @@ fun ScanScreen(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri: Uri? ->
         if (uri != null) onFolderSelected(uri)
+    }
+
+    val mediaBatchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50),
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) onMediaBatchSelected(uris)
     }
 
     val uninstallLauncher = rememberLauncherForActivityResult(
@@ -311,6 +321,27 @@ fun ScanScreen(
                                         Spacer(Modifier.size(6.dp))
                                         Text(s.pickFile, maxLines = 1)
                                     }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        mediaBatchLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                        )
+                                    },
+                                    enabled = manualFileScanEnabled,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("pick_media_batch_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        if (s.isArabic) "فحص الصور والفيديوهات الملغومة" else "Deep Media & Polyglot Scan",
+                                        maxLines = 1,
+                                    )
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 OutlinedButton(
@@ -596,6 +627,56 @@ fun ScanScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                val removableFlagged = folderScanProgress.flaggedResults.filter { !it.sourceUri.isNullOrBlank() }
+                                if (removableFlagged.isNotEmpty()) {
+                                    var confirmBatchDelete by remember { mutableStateOf(false) }
+                                    if (confirmBatchDelete) {
+                                        AlertDialog(
+                                            onDismissRequest = { confirmBatchDelete = false },
+                                            title = { Text("حذف جميع الملفات المصابة؟", fontWeight = FontWeight.Bold) },
+                                            text = {
+                                                Text("سيتم حذف ${removableFlagged.size} ملف مصاب أو مشبوه نهائياً من التخزين.")
+                                            },
+                                            confirmButton = {
+                                                Button(
+                                                    onClick = {
+                                                        confirmBatchDelete = false
+                                                        onDeleteAllThreatFiles(removableFlagged)
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = statusColorFor(RiskLevel.CRITICAL),
+                                                    ),
+                                                ) {
+                                                    Text("حذف الكل")
+                                                }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { confirmBatchDelete = false }) {
+                                                    Text("إلغاء")
+                                                }
+                                            },
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = { confirmBatchDelete = true },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("delete_all_threats_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = statusColorFor(RiskLevel.CRITICAL),
+                                        ),
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteForever, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(
+                                            if (s.isArabic) "إزالة جميع التهديدات (${removableFlagged.size})"
+                                            else "Clean All Threats (${removableFlagged.size})",
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -808,10 +889,29 @@ private fun AppAuditCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "الحزمة: ${item.packageName} • الإصدار ${item.versionName}",
+                        text = buildString {
+                            append("الحزمة: ${item.packageName} • الإصدار ${item.versionName}")
+                            if (item.targetSdkVersion > 0) {
+                                append(" • API ${item.targetSdkVersion}")
+                            }
+                            if (item.exportedRiskCount > 0) {
+                                append(" • مكونات مكشوفة: ${item.exportedRiskCount}")
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (item.signingCertSha256Prefix.isNotEmpty()) {
+                        Text(
+                            text = if (item.isDebugSigned) {
+                                "شهادة التوقيع (تحذير Debug): ${item.signingCertSha256Prefix}…"
+                            } else {
+                                "شهادة التوقيع SHA-256: ${item.signingCertSha256Prefix}…"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.isDebugSigned) statusColorFor(RiskLevel.CRITICAL) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (item.sha256Prefix.isNotEmpty()) {
                         Text(
                             text = "SHA-256: ${item.sha256Prefix}…",

@@ -16,6 +16,7 @@ data class IntegrityDriftAlert(
     val versionChanged: Boolean,
     val oldVersion: String,
     val newVersion: String,
+    val certChanged: Boolean = false,
 )
 
 data class IntegritySnapshotSummary(
@@ -27,8 +28,8 @@ data class IntegritySnapshotSummary(
 /**
  * Exclusive feature: App Integrity Drift Monitor.
  * Saves a local baseline snapshot of every installed app's sensitive permissions,
- * version, and installer source, then detects silent "permission creep" or
- * installer hijacking after updates.
+ * signing certificate fingerprint, version, and installer source, then detects
+ * silent "permission creep", re-signing hijacks, or installer hijacking after updates.
  */
 class AppIntegrityMonitor(context: Context) {
 
@@ -46,6 +47,7 @@ class AppIntegrityMonitor(context: Context) {
             obj.put("name", app.appName)
             obj.put("ver", app.versionName)
             obj.put("installer", app.installerSource ?: "unknown")
+            obj.put("cert", app.signingCertSha256Prefix)
             val perms = JSONArray()
             app.dangerousPermissions.forEach { perms.put(it) }
             obj.put("perms", perms)
@@ -78,6 +80,7 @@ class AppIntegrityMonitor(context: Context) {
                 baselineMap[pkg] = BaselineEntry(
                     version = obj.optString("ver", ""),
                     installer = obj.optString("installer", "unknown"),
+                    certPrefix = obj.optString("cert", ""),
                     permissions = perms,
                 )
             }
@@ -89,8 +92,11 @@ class AppIntegrityMonitor(context: Context) {
                 val newInstaller = app.installerSource ?: "unknown"
                 val installerChanged = base.installer != newInstaller
                 val versionChanged = base.version != app.versionName
+                val certChanged = base.certPrefix.isNotBlank() &&
+                    app.signingCertSha256Prefix.isNotBlank() &&
+                    base.certPrefix != app.signingCertSha256Prefix
 
-                if (added.isNotEmpty() || installerChanged) {
+                if (added.isNotEmpty() || installerChanged || certChanged) {
                     alerts.add(
                         IntegrityDriftAlert(
                             packageName = app.packageName,
@@ -102,6 +108,7 @@ class AppIntegrityMonitor(context: Context) {
                             versionChanged = versionChanged,
                             oldVersion = base.version,
                             newVersion = app.versionName,
+                            certChanged = certChanged,
                         )
                     )
                 }
@@ -127,6 +134,7 @@ class AppIntegrityMonitor(context: Context) {
     private data class BaselineEntry(
         val version: String,
         val installer: String,
+        val certPrefix: String,
         val permissions: Set<String>,
     )
 
