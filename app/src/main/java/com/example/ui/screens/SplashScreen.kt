@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,30 +69,39 @@ fun SplashScreen(
         .coerceAtLeast(0)
     val percent = (progress.value * 100f).toInt().coerceIn(0, 100)
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(SplashPureBlack)
             .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 18.dp, vertical = 28.dp)
             .testTag("splash_screen"),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Attached brand splash artwork fitted cleanly without zooming or cropping
-        Image(
-            painter = painterResource(id = R.drawable.img_splash_brand),
-            contentDescription = if (isArabic) "شعار محمد الحزمي لبرمجة وتطوير تطبيقات الأندرويد" else "App developer brand splash screen",
-            contentScale = ContentScale.Fit,
+        // Keep the attached 1659:948 artwork centered, bounded, and uncropped.
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 72.dp),
-        )
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_splash_brand),
+                contentDescription = if (isArabic) "شعار محمد الحزمي لبرمجة وتطوير تطبيقات الأندرويد" else "App developer brand splash screen",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 700.dp)
+                    .aspectRatio(1659f / 948f),
+            )
+        }
 
-        // Bottom golden progress line + countdown timer
+        // Golden countdown and progress bar are placed below the artwork, not over it.
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
-                .padding(horizontal = 28.dp, vertical = 28.dp),
+                .padding(top = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
