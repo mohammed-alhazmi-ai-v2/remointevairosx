@@ -71,7 +71,7 @@ jobs:
             app/build/outputs/apk/debug/*.apk
 
   build-release:
-    name: Signed Release APK & AAB
+    name: Signed Release APK (ZIP)
     needs: verify
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -98,27 +98,40 @@ jobs:
           fi
           echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/my-upload-key.jks"
 
-      - name: Build signed Release APK & AAB
+      - name: Build signed Release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Package signed APK with maximum lossless compression
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          mkdir -p release-package
+          cp "$apk" release-package/RemoAntivirus-release.apk
+          zip -9 -j RemoAntivirus-release.zip release-package/RemoAntivirus-release.apk
+          apk_bytes=$(stat -c '%s' release-package/RemoAntivirus-release.apk)
+          zip_bytes=$(stat -c '%s' RemoAntivirus-release.zip)
+          python3 - "$apk_bytes" "$zip_bytes" <<'PY'
+          import sys
+          apk, archive = map(int, sys.argv[1:])
+          ratio = archive / apk * 100 if apk else 0
+          print(f"APK size: {apk:,} bytes")
+          print(f"ZIP size: {archive:,} bytes ({ratio:.2f}% of APK)")
+          print("Notice: APK is already a ZIP container; lossless compression cannot guarantee 50% size reduction.")
+          PY
 
       - name: Remove decoded keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/my-upload-key.jks"
 
-      - name: Upload Release APK artifact
+      - name: Upload compressed signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: remo-antivirus-release-apk
-          path: app/build/outputs/apk/release/*.apk
-
-      - name: Upload Release AAB artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: remo-antivirus-release-aab
-          path: app/build/outputs/bundle/release/*.aab
+          name: remo-antivirus-release-apk-zip
+          path: RemoAntivirus-release.zip
