@@ -2,6 +2,8 @@ package com.example.security.engine
 
 import com.example.security.model.RiskFinding
 import com.example.security.model.RiskLevel
+import com.example.security.model.ScanConfidence
+import com.example.security.rules.RuleMatchType
 import java.io.ByteArrayOutputStream
 
 /**
@@ -53,6 +55,7 @@ object MediaDocumentForensics {
                     findings.add(
                         RiskFinding(
                             titleAr = "ملف وسائط مزيف يخفي محتوى خطراً!",
+                            titleEn = "Disguised media file hiding dangerous content",
                             detailAr = when {
                                 disguisedArchiveOrApk -> "الملف يحمل اسم صورة/فيديو لكنه في الحقيقة حزمة مضغوطة أو APK مموهة."
                                 disguisedBinary -> "الملف يحمل امتداد صورة/فيديو لكنه ملف ثنائي تنفيذي خبيث."
@@ -60,6 +63,7 @@ object MediaDocumentForensics {
                             },
                             severity = RiskLevel.CRITICAL,
                             points = 94,
+                            confidence = ScanConfidence.DETECTED,
                         )
                     )
                 }
@@ -97,7 +101,6 @@ object MediaDocumentForensics {
         if (isClaimedImage || isClaimedVideo || hasValidMediaMagic(head)) {
             val scanBuf = if (boundedWindow.isNotEmpty()) boundedWindow else tail
             checkEmbeddedPayloadsInMedia(scanBuf, isSvg, findings)
-            // Also check tail specifically if file exceeded boundedWindow size
             if (totalBytes > scanBuf.size && tail.isNotEmpty()) {
                 checkEmbeddedPayloadsInMedia(tail, isSvg, findings)
             }
@@ -107,14 +110,21 @@ object MediaDocumentForensics {
         if (isPdf) {
             val pdfBuf = if (boundedWindow.isNotEmpty()) boundedWindow else head
             val pdfText = asciiLower(pdfBuf, pdfBuf.size) + "\n" + asciiLower(tail, tail.size)
-            ThreatSignatureDatabase.pdfExploitIndicators.forEach { (token, label, sev) ->
+            ThreatSignatureDatabase.rulesFor(RuleMatchType.PDF_EXPLOIT).forEach { rule ->
+                val token = rule.pattern.lowercase()
                 if (pdfText.contains(token)) {
                     findings.add(
                         RiskFinding(
-                            titleAr = label,
+                            titleAr = rule.titleAr,
+                            titleEn = rule.titleEn,
                             detailAr = "تم اكتشاف الكائن ($token) داخل بنية مستند PDF مما قد يستغل ثغرات قارئات المستندات.",
-                            severity = sev,
-                            points = if (sev == RiskLevel.CRITICAL) 78 else 38,
+                            detailEn = rule.detailEn,
+                            severity = rule.severity,
+                            points = rule.points,
+                            ruleId = rule.id,
+                            categoryId = rule.category.id,
+                            confidence = if (rule.severity == RiskLevel.CRITICAL) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
+                            remediationAr = rule.remediationAr,
                         )
                     )
                 }
@@ -147,7 +157,6 @@ object MediaDocumentForensics {
         val trailingSlice = tail.copyOfRange(afterStart, tail.size)
         val trailingAsciiLower = asciiLower(trailingSlice, trailingSlice.size)
 
-        // Check if Android Motion Photo / legitimate XML packet trailer
         if (ignoreTrailerIfContains.any { trailingAsciiLower.contains(it) }) {
             return
         }
@@ -155,9 +164,8 @@ object MediaDocumentForensics {
         val hasZipPolyglot = indexOfBytes(trailingSlice, ZIP_LOCAL_HEADER) >= 0
         val hasElfPolyglot = indexOfBytes(trailingSlice, ELF_HEADER) >= 0
         val hasDexPolyglot = indexOfBytes(trailingSlice, DEX_HEADER) >= 0
-        val hasScriptPayload = ThreatSignatureDatabase.mediaExploitIndicators.any {
-            trailingAsciiLower.contains(it.first)
-        }
+        val mediaRules = ThreatSignatureDatabase.rulesFor(RuleMatchType.MEDIA_EXPLOIT)
+        val hasScriptPayload = mediaRules.any { trailingAsciiLower.contains(it.pattern.lowercase()) }
 
         when {
             hasZipPolyglot || hasElfPolyglot || hasDexPolyglot -> {
@@ -169,9 +177,11 @@ object MediaDocumentForensics {
                 findings.add(
                     RiskFinding(
                         titleAr = "صورة ملغومة (Polyglot $formatLabel) تخفي $payloadType!",
+                        titleEn = "Polyglot $formatLabel hiding $payloadType",
                         detailAr = "تم حقن حمولة ($payloadType) بعد نهاية الصورة الحقيقية ($trailingLen بايت مخفية).",
                         severity = RiskLevel.CRITICAL,
                         points = 96,
+                        confidence = ScanConfidence.DETECTED,
                     )
                 )
             }
@@ -179,9 +189,11 @@ object MediaDocumentForensics {
                 findings.add(
                     RiskFinding(
                         titleAr = "سكربت خبيث مدمج بعد نهاية صورة $formatLabel!",
+                        titleEn = "Malicious script appended after $formatLabel EOF",
                         detailAr = "رُصدت أوامر برمجية/سكربت مخبأة بعد علامة نهاية الصورة ($trailingLen بايت).",
                         severity = RiskLevel.CRITICAL,
                         points = 92,
+                        confidence = ScanConfidence.DETECTED,
                     )
                 )
             }
@@ -191,9 +203,11 @@ object MediaDocumentForensics {
                     findings.add(
                         RiskFinding(
                             titleAr = "بيانات مخفية زائدة بعد نهاية صورة $formatLabel",
-                            detailAr = "توجد $trailingLen بايت مرفقة بعد نهاية الصورة الرسمية، وهو مؤشر محتمل على إخفاء ملفات (Steganography/Overlay).",
+                            titleEn = "Excess trailing data after $formatLabel EOF",
+                            detailAr = "توجد $trailingLen بايت مرفقة بعد نهاية الصورة الرسمية، وهو مؤشر محتمل على إخفاء بيانات.",
                             severity = RiskLevel.WARNING,
                             points = 48,
+                            confidence = ScanConfidence.WARNING,
                         )
                     )
                 }
@@ -208,7 +222,6 @@ object MediaDocumentForensics {
     ) {
         if (buf.isEmpty()) return
 
-        // Binary executables or ZIP/APK embedded inside media container (skip offset 0..16)
         if (!isSvg && buf.size > 64) {
             if (indexOfBytes(buf, ELF_HEADER, fromIndex = 16) >= 0) {
                 findings.add(
@@ -217,6 +230,7 @@ object MediaDocumentForensics {
                         detailAr = "عُثر على ترويسة تنفيذية لنظام لينكس/أندرويد مخبأة داخل ملف الصورة أو الفيديو.",
                         severity = RiskLevel.CRITICAL,
                         points = 95,
+                        confidence = ScanConfidence.DETECTED,
                     )
                 )
             }
@@ -227,6 +241,7 @@ object MediaDocumentForensics {
                         detailAr = "عُثر على توقيع Dalvik Executable مخفي داخل محتوى الوسائط.",
                         severity = RiskLevel.CRITICAL,
                         points = 95,
+                        confidence = ScanConfidence.DETECTED,
                     )
                 )
             }
@@ -237,22 +252,28 @@ object MediaDocumentForensics {
                         detailAr = "تم اكتشاف ترويسة ZIP/APK مدمجة داخل الصورة أو الفيديو.",
                         severity = RiskLevel.CRITICAL,
                         points = 90,
+                        confidence = ScanConfidence.DETECTED,
                     )
                 )
             }
         }
 
-        // Script / Webshell / SVG XSS payload checks inside metadata/body
         val lowerText = asciiLower(buf, buf.size)
-        ThreatSignatureDatabase.mediaExploitIndicators.forEach { (needle, title, sev) ->
-            // Avoid single short false positives unless SVG or explicit script/php tag
+        ThreatSignatureDatabase.rulesFor(RuleMatchType.MEDIA_EXPLOIT).forEach { rule ->
+            val needle = rule.pattern.lowercase()
             if (lowerText.contains(needle)) {
                 findings.add(
                     RiskFinding(
-                        titleAr = title,
+                        titleAr = rule.titleAr,
+                        titleEn = rule.titleEn,
                         detailAr = "تم رصد النمط الخبيث ($needle) داخل بيانات الوسائط أو الوسوم الوصفية.",
-                        severity = sev,
-                        points = if (sev == RiskLevel.CRITICAL) 90 else 44,
+                        detailEn = rule.detailEn,
+                        severity = rule.severity,
+                        points = rule.points,
+                        ruleId = rule.id,
+                        categoryId = rule.category.id,
+                        confidence = ScanConfidence.DETECTED,
+                        remediationAr = rule.remediationAr,
                     )
                 )
             }
@@ -261,28 +282,19 @@ object MediaDocumentForensics {
 
     fun hasValidMediaMagic(header: ByteArray): Boolean {
         if (header.size < 4) return false
-        // JPEG: FF D8 FF
         if (header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()) return true
-        // PNG: 89 50 4E 47
         if (header[0] == 0x89.toByte() && header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()) return true
-        // GIF8
         if (startsWithAscii(header, "GIF8")) return true
-        // BMP
         if (header[0] == 'B'.code.toByte() && header[1] == 'M'.code.toByte()) return true
-        // WebP / AVI / WAV: RIFF....
         if (startsWithAscii(header, "RIFF")) return true
-        // MP4 / MOV / M4V / 3GP / HEIC: ftyp at offset 4
         if (header.size >= 8 &&
             header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
             header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
         ) return true
-        // MKV / WebM: 1A 45 DF A3
         if (header[0] == 0x1A.toByte() && header[1] == 0x45.toByte() &&
             header[2] == 0xDF.toByte() && header[3] == 0xA3.toByte()
         ) return true
-        // FLV
         if (startsWithAscii(header, "FLV")) return true
-        // OGG / MP3 ID3
         if (startsWithAscii(header, "OggS") || startsWithAscii(header, "ID3")) return true
         return false
     }
@@ -340,7 +352,6 @@ object MediaDocumentForensics {
         return -1
     }
 
-    /** Rolling tail byte buffer keeping the last [capacity] bytes of any arbitrarily large stream. */
     class TailRingBuffer(private val capacity: Int) {
         private val buffer = ByteArray(capacity)
         private var writePos = 0

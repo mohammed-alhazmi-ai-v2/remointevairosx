@@ -1,10 +1,12 @@
 package com.example.security.firewall
 
+import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
@@ -12,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.SecurityShieldApp
@@ -165,10 +168,19 @@ class SecurityFirewallVpnService : VpnService() {
                     lastErrorCode = if (established) null else "TUNNEL_ESTABLISH_FAILED",
                 )
                 try {
-                    NotificationManagerCompat.from(this@SecurityFirewallVpnService).notify(
-                        NOTIFICATION_ID,
-                        buildNotification(blockedPackages.size, lockdown),
-                    )
+                    val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(
+                            this@SecurityFirewallVpnService,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    if (canNotify) {
+                        NotificationManagerCompat.from(this@SecurityFirewallVpnService).notify(
+                            NOTIFICATION_ID,
+                            buildNotification(blockedPackages.size, lockdown),
+                        )
+                    }
+                } catch (sec: SecurityException) {
+                    Log.w(TAG, "Missing notification permission", sec)
                 } catch (error: Exception) {
                     Log.w(TAG, "Could not refresh firewall notification", error)
                 }

@@ -8,6 +8,8 @@ import android.os.Build
 import com.example.data.local.SecurityDatabase
 import com.example.data.local.SecurityPreferences
 import com.example.data.repository.SecurityRepository
+import com.example.security.quarantine.QuarantineVaultManager
+import com.example.security.rules.SignedRuleRepository
 
 class SecurityShieldApp : Application() {
 
@@ -17,12 +19,18 @@ class SecurityShieldApp : Application() {
         private set
     lateinit var repository: SecurityRepository
         private set
+    lateinit var ruleRepository: SignedRuleRepository
+        private set
+    lateinit var quarantineVault: QuarantineVaultManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
         database = SecurityDatabase.getInstance(this)
         preferences = SecurityPreferences(this)
         repository = SecurityRepository(database.securityDao(), preferences)
+        ruleRepository = SignedRuleRepository(this)
+        quarantineVault = QuarantineVaultManager(this)
         createNotificationChannels()
     }
 

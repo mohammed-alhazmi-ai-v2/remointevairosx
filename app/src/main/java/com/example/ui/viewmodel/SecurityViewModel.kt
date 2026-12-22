@@ -9,12 +9,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.SecurityShieldApp
 import com.example.data.local.AppLanguage
 import com.example.data.local.AutoScanInterval
+import com.example.data.local.BehavioralEventEntity
 import com.example.data.local.FirewallEventEntity
 import com.example.data.local.FirewallRuleEntity
 import com.example.data.local.QuarantinedItemEntity
 import com.example.data.local.ScanRecordEntity
 import com.example.data.local.SecuritySettings
 import com.example.data.local.ThemeMode
+import com.example.security.behavior.BehavioralMonitor
 import com.example.security.engine.AppIntegrityMonitor
 import com.example.security.engine.AppSecurityScanner
 import com.example.security.engine.AttackSurfaceReport
@@ -46,10 +48,17 @@ import com.example.security.model.FileScanResult
 import com.example.security.model.FirewallAppItem
 import com.example.security.model.PermissionCategoryAudit
 import com.example.security.model.RiskLevel
+import com.example.security.model.ScanCompletionStatus
+import com.example.security.model.ScanConfidence
+import com.example.security.model.ScanLimitConfig
 import com.example.security.model.ScanMode
 import com.example.security.model.ScanProgressState
 import com.example.security.model.UrlCheckResult
 import com.example.security.notification.ThreatAlertNotifier
+import com.example.security.quarantine.VaultQuarantineOutcome
+import com.example.security.quarantine.VaultRestoreOutcome
+import com.example.security.rules.RuleBundleStatus
+import com.example.security.rules.RuleUpdateOutcome
 import com.example.security.scheduler.AutoScanScheduler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,6 +76,9 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     private val app = application as SecurityShieldApp
     private val repository = app.repository
+    private val ruleRepository = app.ruleRepository
+    private val quarantineVault = app.quarantineVault
+    private val behavioralMonitor = BehavioralMonitor(repository)
     private val appScanner = AppSecurityScanner(application)
     private val fileScanner = FileSecurityScanner(application)
     private val storageScanner = StorageVolumeScanner(application)
@@ -74,6 +86,14 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     private val wifiAuditor = WifiSecurityAuditor(application)
     private val integrityMonitor = AppIntegrityMonitor(application)
     private val canaryEngine = RansomwareCanaryEngine(application)
+
+    val ruleBundleStatus: StateFlow<RuleBundleStatus> = ruleRepository.status
+
+    private val _isUpdatingRules = MutableStateFlow(false)
+    val isUpdatingRules: StateFlow<Boolean> = _isUpdatingRules.asStateFlow()
+
+    private val _pendingRestoreItem = MutableStateFlow<QuarantinedItemEntity?>(null)
+    val pendingRestoreItem: StateFlow<QuarantinedItemEntity?> = _pendingRestoreItem.asStateFlow()
 
     private val _integritySummary = MutableStateFlow(IntegritySnapshotSummary(0L, 0, emptyList()))
     val integritySummary: StateFlow<IntegritySnapshotSummary> = _integritySummary.asStateFlow()
@@ -133,6 +153,13 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     val firewallEvents: StateFlow<List<FirewallEventEntity>> =
         repository.firewallEventsFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
+        )
+
+    val behavioralEvents: StateFlow<List<BehavioralEventEntity>> =
+        repository.behavioralEventsFlow.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList(),
@@ -278,18 +305,36 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         quarantinedItems,
         _deviceAuditItems,
         settings,
-    ) { apps, quarantined, posture, prefs ->
+        ruleBundleStatus,
+    ) { apps, quarantined, posture, prefs, rulesStatus ->
+        val pWarn = posture.count { it.riskLevel == RiskLevel.WARNING }
+        val pCrit = posture.count { it.riskLevel == RiskLevel.CRITICAL }
         if (!prefs.masterProtectionEnabled) {
             minOf(45, prefs.lastSecurityScore)
         } else if (apps.isEmpty()) {
-            prefs.lastSecurityScore
+            appScanner.calculateOverallScore(
+                apps = emptyList(),
+                quarantinedKeys = emptySet(),
+                postureWarnings = pWarn,
+                postureCritical = pCrit,
+                lastScanMillis = prefs.lastScanMillis,
+                wasPartialScan = true,
+                rulesOutdated = rulesStatus.isOutdated,
+            )
         } else {
             val qKeys = quarantined.map { it.itemKey }.toSet()
-            val pWarn = posture.count { it.riskLevel == RiskLevel.WARNING }
-            val pCrit = posture.count { it.riskLevel == RiskLevel.CRITICAL }
-            appScanner.calculateOverallScore(apps, qKeys, pWarn, pCrit)
+            val hasPartial = apps.any { it.completionStatus != ScanCompletionStatus.COMPLETE }
+            appScanner.calculateOverallScore(
+                apps = apps,
+                quarantinedKeys = qKeys,
+                postureWarnings = pWarn,
+                postureCritical = pCrit,
+                lastScanMillis = if (prefs.lastScanMillis > 0L) prefs.lastScanMillis else System.currentTimeMillis(),
+                wasPartialScan = hasPartial,
+                rulesOutdated = rulesStatus.isOutdated,
+            )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 100)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 70)
 
     val attackSurfaceReport: StateFlow<AttackSurfaceReport> = combine(
         _auditedApps,
@@ -450,9 +495,23 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
             val pWarn = posture.count { it.riskLevel == RiskLevel.WARNING }
             val pCrit = posture.count { it.riskLevel == RiskLevel.CRITICAL }
-            val score = appScanner.calculateOverallScore(collected, quarantinedKeys, pWarn, pCrit)
             val now = System.currentTimeMillis()
+            val hasIncomplete = collected.any { it.completionStatus != ScanCompletionStatus.COMPLETE }
+            val score = appScanner.calculateOverallScore(
+                apps = collected,
+                quarantinedKeys = quarantinedKeys,
+                postureWarnings = pWarn,
+                postureCritical = pCrit,
+                lastScanMillis = now,
+                wasPartialScan = hasIncomplete,
+                rulesOutdated = ruleBundleStatus.value.isOutdated,
+            )
             val duration = now - startTime
+
+            behavioralMonitor.recordMultiIndicatorSpikes(
+                apps = collected.filterNot { quarantinedKeys.contains(it.packageName) },
+                existingEvents = behavioralEvents.value,
+            )
 
             repository.insertScanRecord(
                 ScanRecordEntity(
@@ -463,7 +522,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     warningCount = warningCount,
                     durationMillis = duration,
                     summary = if (criticalCount + warningCount == 0) {
-                        "فحص سليم — لم يتم رصد برمجيات ضارة"
+                        "فحص ${mode.labelAr} — لم يُرصد تهديد وفق القواعد المحلية المتاحة"
                     } else {
                         "رُصد $criticalCount خطورة عالية و$warningCount ملاحظة للمراجعة"
                     },
@@ -480,9 +539,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                 totalCount = collected.size,
                 highRiskFound = criticalCount,
                 warningFound = warningCount,
+                isPartialScope = true,
+                scopeSummaryAr = "تم فحص التطبيقات الظاهرة للمشغّل وبيانات الحزمة المتاحة محلياً.",
             )
             _statusMessage.value = if (criticalCount + warningCount == 0) {
-                "اكتمل الفحص — جهازك آمن ولا توجد تهديدات."
+                "اكتمل الفحص — لم يُرصد تهديد وفق القواعد المحلية المتاحة."
             } else {
                 val topThreat = collected
                     .filterNot { quarantinedKeys.contains(it.packageName) }
@@ -513,14 +574,16 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     fun scanFileUri(uri: Uri) {
         viewModelScope.launch {
-            if (!repository.settingsFlow.first().manualFileScanEnabled) {
+            val prefs = repository.settingsFlow.first()
+            if (!prefs.manualFileScanEnabled) {
                 _statusMessage.value = "ميزة الفحص اليدوي للملفات متوقفة حالياً — قم بتفعيلها أولاً."
                 return@launch
             }
+            val scanCfg = if (prefs.preferFullFileScan) ScanLimitConfig.FULL_PRESET else ScanLimitConfig.QUICK_PRESET
             _isScanningFile.value = true
             val start = System.currentTimeMillis()
             try {
-                val res = fileScanner.scanUri(uri)
+                val res = fileScanner.scanUri(uri, config = scanCfg)
                 _lastFileResult.value = res
                 repository.insertScanRecord(
                     ScanRecordEntity(
@@ -530,10 +593,10 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                         highRiskCount = if (res.riskLevel == RiskLevel.CRITICAL) 1 else 0,
                         warningCount = if (res.riskLevel == RiskLevel.WARNING) 1 else 0,
                         durationMillis = System.currentTimeMillis() - start,
-                        summary = "فحص ملف يدوي: ${res.fileName} — ${res.riskLevel.labelAr}",
+                        summary = "فحص ملف يدوي (${scanCfg.modeName}): ${res.fileName} — ${res.confidence.labelAr}",
                     )
                 )
-                if (res.riskLevel != RiskLevel.SAFE && repository.settingsFlow.first().notificationsEnabled) {
+                if (res.riskLevel != RiskLevel.SAFE && prefs.notificationsEnabled) {
                     ThreatAlertNotifier.notifyFileOrFolderThreat(
                         context = app,
                         targetName = res.fileName,
@@ -552,7 +615,8 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     fun scanFolderTreeUri(treeUri: Uri, persistPermission: Boolean = true) {
         viewModelScope.launch {
-            if (!repository.settingsFlow.first().manualFileScanEnabled) {
+            val prefs = repository.settingsFlow.first()
+            if (!prefs.manualFileScanEnabled) {
                 _statusMessage.value = "ميزة الفحص اليدوي للملفات والمجلدات متوقفة حالياً — قم بتفعيلها أولاً."
                 return@launch
             }
@@ -566,8 +630,12 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                 } catch (_: Exception) {
                 }
             }
+            val scanCfg = if (prefs.preferFullFileScan) ScanLimitConfig.FULL_PRESET else ScanLimitConfig.QUICK_PRESET
             val start = System.currentTimeMillis()
-            val finalProgress = storageScanner.scanDocumentTree(treeUri) { prog ->
+            val finalProgress = storageScanner.scanDocumentTree(
+                treeUri = treeUri,
+                scanLimitConfig = scanCfg,
+            ) { prog ->
                 _folderScanProgress.value = prog
             }
             repository.insertScanRecord(
@@ -578,26 +646,30 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     highRiskCount = finalProgress.threatsFound,
                     warningCount = finalProgress.warningsFound,
                     durationMillis = System.currentTimeMillis() - start,
-                    summary = "فحص مجلد (${finalProgress.folderLabel}): ${finalProgress.scannedFiles} ملف — ${finalProgress.threatsFound} تهديد",
+                    summary = "فحص مجلد (${finalProgress.folderLabel} • ${scanCfg.modeName}): ${finalProgress.scannedFiles} ملف — ${finalProgress.threatsFound} تهديد",
                 )
             )
-            _statusMessage.value = if (finalProgress.threatsFound == 0 && finalProgress.warningsFound == 0) {
-                "اكتمل فحص ${finalProgress.scannedFiles} ملف — لم يتم العثور على تهديدات."
-            } else {
-                val highestRisk = if (finalProgress.threatsFound > 0) RiskLevel.CRITICAL else RiskLevel.WARNING
-                val topReason = finalProgress.flaggedResults.firstOrNull()?.findings?.firstOrNull()?.titleAr
-                    ?: "تم اكتشاف ملفات ضارة أو مشبوهة"
-                if (repository.settingsFlow.first().notificationsEnabled) {
-                    ThreatAlertNotifier.notifyFileOrFolderThreat(
-                        context = app,
-                        targetName = finalProgress.folderLabel.ifBlank { "الذاكرة" },
-                        riskLevel = highestRisk,
-                        reason = topReason,
-                        isFolder = true,
-                        flaggedCount = finalProgress.threatsFound + finalProgress.warningsFound,
-                    )
+            _statusMessage.value = when {
+                finalProgress.threatsFound > 0 || finalProgress.warningsFound > 0 -> {
+                    val highestRisk = if (finalProgress.threatsFound > 0) RiskLevel.CRITICAL else RiskLevel.WARNING
+                    val topReason = finalProgress.flaggedResults.firstOrNull()?.findings?.firstOrNull()?.titleAr
+                        ?: "تم اكتشاف ملفات ضارة أو مشبوهة"
+                    if (prefs.notificationsEnabled) {
+                        ThreatAlertNotifier.notifyFileOrFolderThreat(
+                            context = app,
+                            targetName = finalProgress.folderLabel.ifBlank { "الذاكرة" },
+                            riskLevel = highestRisk,
+                            reason = topReason,
+                            isFolder = true,
+                            flaggedCount = finalProgress.threatsFound + finalProgress.warningsFound,
+                        )
+                    }
+                    "اكتمل فحص ${finalProgress.scannedFiles} ملف — رُصد ${finalProgress.threatsFound} تهديد و${finalProgress.warningsFound} تحذير."
                 }
-                "اكتمل فحص ${finalProgress.scannedFiles} ملف — رُصد ${finalProgress.threatsFound} تهديد و${finalProgress.warningsFound} تحذير."
+                finalProgress.limitReached || finalProgress.notFullyScannedCount > 0 || finalProgress.skippedUnreadableCount > 0 ->
+                    "فحص جزئي لـ ${finalProgress.scannedFiles} ملف (${finalProgress.notFullyScannedCount + finalProgress.skippedUnreadableCount} عنصر لم يكتمل) — لم يُرصد تهديد بالجزء المفحوص."
+                else ->
+                    "اكتمل فحص ${finalProgress.scannedFiles} ملف — لم يُرصد تهديد وفق القواعد المحلية المتاحة."
             }
         }
     }
@@ -605,15 +677,18 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     fun scanMediaUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            if (!repository.settingsFlow.first().manualFileScanEnabled) {
+            val prefs = repository.settingsFlow.first()
+            if (!prefs.manualFileScanEnabled) {
                 _statusMessage.value = "ميزة الفحص اليدوي للملفات والوسائط متوقفة حالياً — قم بتفعيلها أولاً."
                 return@launch
             }
+            val scanCfg = if (prefs.preferFullFileScan) ScanLimitConfig.FULL_PRESET else ScanLimitConfig.QUICK_PRESET
             val start = System.currentTimeMillis()
             val label = "الصور والفيديوهات (${uris.size} ملف)"
             var scanned = 0
             var threats = 0
             var warnings = 0
+            var partialCount = 0
             var skipped = 0
             val flagged = mutableListOf<FileScanResult>()
 
@@ -621,12 +696,16 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                 isScanning = true,
                 folderLabel = label,
                 currentFileName = "تحليل الصور والفيديوهات بحثاً عن حمولات ملغومة...",
+                scanModeLabel = scanCfg.modeName,
             )
 
             uris.forEach { uri ->
                 scanned++
                 try {
-                    val res = fileScanner.scanUri(uri)
+                    val res = fileScanner.scanUri(uri, config = scanCfg)
+                    if (res.confidence == ScanConfidence.NOT_FULLY_SCANNED) {
+                        partialCount++
+                    }
                     when (res.riskLevel) {
                         RiskLevel.CRITICAL -> {
                             threats++
@@ -636,7 +715,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                             warnings++
                             flagged.add(res)
                         }
-                        RiskLevel.SAFE -> Unit
+                        RiskLevel.SAFE -> {
+                            if (res.confidence == ScanConfidence.NOT_FULLY_SCANNED) {
+                                flagged.add(res)
+                            }
+                        }
                     }
                     _folderScanProgress.value = FolderScanProgress(
                         isScanning = true,
@@ -644,9 +727,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                         currentFileName = res.fileName,
                         threatsFound = threats,
                         warningsFound = warnings,
+                        notFullyScannedCount = partialCount,
                         folderLabel = label,
                         flaggedResults = flagged.toList(),
                         skippedUnreadableCount = skipped,
+                        scanModeLabel = scanCfg.modeName,
                     )
                 } catch (_: Exception) {
                     skipped++
@@ -659,9 +744,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                 currentFileName = "اكتمل فحص $scanned ملف وسائط",
                 threatsFound = threats,
                 warningsFound = warnings,
+                notFullyScannedCount = partialCount,
                 folderLabel = label,
                 flaggedResults = flagged.toList(),
                 skippedUnreadableCount = skipped,
+                scanModeLabel = scanCfg.modeName,
             )
 
             repository.insertScanRecord(
@@ -673,27 +760,31 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     warningCount = warnings,
                     durationMillis = System.currentTimeMillis() - start,
                     summary = if (threats + warnings == 0) {
-                        "فحص وسائط سليم ($scanned صورة/فيديو)"
+                        "فحص وسائط ($scanned ملف): لم يُرصد تهديد وفق القواعد المحلية"
                     } else {
-                        "فحص وسائط: رُصد $threats ملف ملغوم و$warnings تحذير"
+                        "فحص وسائط: رُصد $threats ملف مشبوه و$warnings تحذير"
                     },
                 )
             )
 
-            _statusMessage.value = if (threats + warnings == 0) {
-                "اكتمل فحص $scanned صورة/فيديو — جميع الوسائط سليمة."
-            } else {
-                if (repository.settingsFlow.first().notificationsEnabled) {
-                    ThreatAlertNotifier.notifyFileOrFolderThreat(
-                        context = app,
-                        targetName = "الوسائط المحددة",
-                        riskLevel = if (threats > 0) RiskLevel.CRITICAL else RiskLevel.WARNING,
-                        reason = flagged.firstOrNull()?.findings?.firstOrNull()?.titleAr ?: "رُصدت وسائط مشبوهة",
-                        isFolder = true,
-                        flaggedCount = threats + warnings,
-                    )
+            _statusMessage.value = when {
+                threats + warnings > 0 -> {
+                    if (prefs.notificationsEnabled) {
+                        ThreatAlertNotifier.notifyFileOrFolderThreat(
+                            context = app,
+                            targetName = "الوسائط المحددة",
+                            riskLevel = if (threats > 0) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                            reason = flagged.firstOrNull()?.findings?.firstOrNull()?.titleAr ?: "رُصدت وسائط مشبوهة",
+                            isFolder = true,
+                            flaggedCount = threats + warnings,
+                        )
+                    }
+                    "تحذير: تم رصد $threats عنصر عالي الخطورة و$warnings تحذير داخل الوسائط."
                 }
-                "تحذير: تم رصد $threats ملف ملغوم و$warnings تحذير داخل الوسائط!"
+                partialCount + skipped > 0 ->
+                    "فحص وسائط جزئي ($scanned ملف؛ تعذر إكمال ${partialCount + skipped} عنصر) — لم يُرصد تهديد بالجزء المفحوص."
+                else ->
+                    "اكتمل فحص $scanned صورة/فيديو — لم يُرصد تهديد وفق القواعد المحلية المتاحة."
             }
         }
     }
@@ -763,6 +854,58 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     fun quarantineFile(file: FileScanResult) {
         viewModelScope.launch {
+            val sourceUriStr = file.sourceUri
+            if (!sourceUriStr.isNullOrBlank()) {
+                val parsedUri = runCatching { Uri.parse(sourceUriStr) }.getOrNull()
+                if (parsedUri != null) {
+                    when (val outcome = quarantineVault.quarantineSafDocument(parsedUri, file.fileName, file.sha256)) {
+                        is VaultQuarantineOutcome.Isolated -> {
+                            repository.upsertQuarantinedItem(
+                                QuarantinedItemEntity(
+                                    itemKey = "file:${outcome.sha256}",
+                                    title = file.fileName,
+                                    subtitle = file.detectedFileType,
+                                    itemType = "FILE",
+                                    riskLevel = file.riskLevel.name,
+                                    reason = file.findings.firstOrNull()?.titleAr ?: file.verdictTitleAr,
+                                    quarantinedAtMillis = System.currentTimeMillis(),
+                                    sha256Hash = outcome.sha256,
+                                    status = "ISOLATED",
+                                    vaultFileName = outcome.vaultFileName,
+                                    originalUri = sourceUriStr,
+                                    originalSizeBytes = outcome.sizeBytes,
+                                    detectedRuleIds = file.matchedRuleIds.joinToString(","),
+                                )
+                            )
+                            behavioralMonitor.recordQuarantineAction(
+                                restored = false,
+                                itemKey = "file:${outcome.sha256}",
+                                title = file.fileName,
+                                detail = if (outcome.sourceDeleted) {
+                                    "عُزل الملف مشفراً بـ AES-256-GCM وحُذف المصدر الأصلي بعد التحقق من SHA-256."
+                                } else {
+                                    "حُفظت نسخة مشفرة بالخزينة؛ تعذر حذف المصدر الأصلي من مزود التخزين."
+                                },
+                            )
+                            if (outcome.sourceDeleted) {
+                                removeFileResultFromActiveUi(sourceUriStr)
+                            }
+                            _statusMessage.value = if (outcome.sourceDeleted) {
+                                "تم عزل «${file.fileName}» داخل الخزينة المشفرة وإزالة الأصل بنجاح."
+                            } else {
+                                "حُفظت نسخة مشفرة من «${file.fileName}» بالخزينة؛ يُنصح بحذف الأصل يدوياً بسبب قيود المزود."
+                            }
+                            return@launch
+                        }
+                        is VaultQuarantineOutcome.Failed -> {
+                            _statusMessage.value = outcome.reasonAr
+                            return@launch
+                        }
+                    }
+                }
+            }
+
+            // Internal self-test or virtual item with no physical SAF URI
             repository.upsertQuarantinedItem(
                 QuarantinedItemEntity(
                     itemKey = "file:${file.sha256}",
@@ -772,11 +915,27 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     riskLevel = file.riskLevel.name,
                     reason = file.findings.firstOrNull()?.titleAr ?: file.verdictTitleAr,
                     quarantinedAtMillis = System.currentTimeMillis(),
-                    sha256Hash = file.sha256.take(16),
+                    sha256Hash = file.sha256,
                     status = "ISOLATED",
+                    detectedRuleIds = file.matchedRuleIds.joinToString(","),
                 )
             )
-            _statusMessage.value = "تم تسجيل بصمة ${file.fileName} في الحجر الصحي."
+            _statusMessage.value = "تم تسجيل بصمة ${file.fileName} في سجل الحجر الصحي."
+        }
+    }
+
+    private fun removeFileResultFromActiveUi(uriStr: String) {
+        if (_lastFileResult.value?.sourceUri == uriStr) {
+            _lastFileResult.value = null
+        }
+        val currentFolder = _folderScanProgress.value
+        if (currentFolder.flaggedResults.any { it.sourceUri == uriStr }) {
+            val remaining = currentFolder.flaggedResults.filterNot { it.sourceUri == uriStr }
+            _folderScanProgress.value = currentFolder.copy(
+                flaggedResults = remaining,
+                threatsFound = remaining.count { it.riskLevel == RiskLevel.CRITICAL },
+                warningsFound = remaining.count { it.riskLevel == RiskLevel.WARNING },
+            )
         }
     }
 
@@ -789,17 +948,10 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val deleted = fileScanner.deleteThreatFile(uriStr)
             if (deleted) {
-                if (_lastFileResult.value?.sourceUri == uriStr) {
-                    _lastFileResult.value = null
-                }
-                val currentFolder = _folderScanProgress.value
-                if (currentFolder.flaggedResults.any { it.sourceUri == uriStr }) {
-                    val remaining = currentFolder.flaggedResults.filterNot { it.sourceUri == uriStr }
-                    _folderScanProgress.value = currentFolder.copy(
-                        flaggedResults = remaining,
-                        threatsFound = remaining.count { it.riskLevel == RiskLevel.CRITICAL },
-                        warningsFound = remaining.count { it.riskLevel == RiskLevel.WARNING },
-                    )
+                removeFileResultFromActiveUi(uriStr)
+                val existing = repository.getQuarantinedItemByKey("file:${file.sha256}")
+                if (existing != null && existing.vaultFileName.isNotBlank()) {
+                    quarantineVault.deleteVaultFile(existing.vaultFileName)
                 }
                 repository.deleteQuarantinedItem("file:${file.sha256}")
                 repository.insertScanRecord(
@@ -813,7 +965,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                         summary = "تم حذف الملف المهدد نهائياً: ${file.fileName}",
                     )
                 )
-                _statusMessage.value = "تم حذف الملف الضار «${file.fileName}» نهائياً بنجاح."
+                _statusMessage.value = "تم حذف الملف «${file.fileName}» نهائياً بنجاح."
             } else {
                 _statusMessage.value = "تعذر حذف الملف من النظام — قد يكون محمياً أو تمت إزالته مسبقاً."
             }
@@ -843,7 +995,13 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     threatsFound = if (failedCount == 0) 0 else remaining.count { it.riskLevel == RiskLevel.CRITICAL },
                     warningsFound = if (failedCount == 0) 0 else remaining.count { it.riskLevel == RiskLevel.WARNING },
                 )
-                removable.forEach { repository.deleteQuarantinedItem("file:${it.sha256}") }
+                removable.forEach {
+                    val existing = repository.getQuarantinedItemByKey("file:${it.sha256}")
+                    if (existing != null && existing.vaultFileName.isNotBlank()) {
+                        quarantineVault.deleteVaultFile(existing.vaultFileName)
+                    }
+                    repository.deleteQuarantinedItem("file:${it.sha256}")
+                }
                 repository.insertScanRecord(
                     ScanRecordEntity(
                         scanType = "FILE",
@@ -852,11 +1010,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                         highRiskCount = 0,
                         warningCount = 0,
                         durationMillis = 0L,
-                        summary = "تنظيف جماعي: تم حذف $deletedCount ملف ضار نهائياً",
+                        summary = "تنظيف جماعي: تم حذف $deletedCount ملف نهائياً",
                     )
                 )
                 _statusMessage.value = if (failedCount == 0) {
-                    "تم حذف جميع الملفات الضارة ($deletedCount ملف) نهائياً بنجاح."
+                    "تم حذف جميع الملفات المحددة ($deletedCount ملف) نهائياً بنجاح."
                 } else {
                     "تم حذف $deletedCount ملف، وتعذر حذف $failedCount ملف بسبب قيود الحماية."
                 }
@@ -867,19 +1025,108 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun restoreQuarantinedItem(itemKey: String) {
+        confirmRestoreQuarantinedItem(itemKey)
+    }
+
+    fun confirmRestoreQuarantinedItem(itemKey: String) {
         viewModelScope.launch {
-            val wasApp = !itemKey.startsWith("file:")
-            val title = quarantinedItems.value.firstOrNull { it.itemKey == itemKey }?.title ?: itemKey
+            val item = repository.getQuarantinedItemByKey(itemKey)
+                ?: quarantinedItems.value.firstOrNull { it.itemKey == itemKey }
+            if (item == null) {
+                repository.deleteQuarantinedItem(itemKey)
+                return@launch
+            }
+            if (item.itemType != "FILE") {
+                repository.deleteQuarantinedItem(itemKey)
+                repository.setFirewallRule(itemKey, item.title, isBlocked = false)
+                SecurityFirewallVpnService.reload(app)
+                behavioralMonitor.recordQuarantineAction(
+                    restored = true,
+                    itemKey = itemKey,
+                    title = item.title,
+                    detail = "أُزيل التطبيق من قائمة العزل ورُفع حظر الشبكة المحلي عنه.",
+                )
+                _statusMessage.value = "تمت استعادة التطبيق من الحجر الصحي ورفع حظر الشبكة عنه."
+                return@launch
+            }
+
+            if (item.vaultFileName.isBlank()) {
+                repository.deleteQuarantinedItem(itemKey)
+                behavioralMonitor.recordQuarantineAction(
+                    restored = true,
+                    itemKey = itemKey,
+                    title = item.title,
+                    detail = "أُزيل سجل البصمة من الحجر الصحي.",
+                )
+                _statusMessage.value = "تمت إزالة سجل الملف من الحجر الصحي."
+                return@launch
+            }
+
+            when (val outcome = quarantineVault.tryRestoreToOriginal(item)) {
+                is VaultRestoreOutcome.Restored -> {
+                    quarantineVault.deleteVaultFile(item.vaultFileName)
+                    repository.deleteQuarantinedItem(itemKey)
+                    behavioralMonitor.recordQuarantineAction(
+                        restored = true,
+                        itemKey = itemKey,
+                        title = item.title,
+                        detail = "فُك التشفير وتحققت SHA-256 واستُعيد الملف (${outcome.bytesWritten} بايت).",
+                    )
+                    _statusMessage.value = "تمت استعادة «${item.title}» من الخزينة المشفرة بعد التحقق من سلامته."
+                }
+                is VaultRestoreOutcome.NeedsDestinationPicker -> {
+                    _pendingRestoreItem.value = item
+                }
+                is VaultRestoreOutcome.Failed -> {
+                    _statusMessage.value = outcome.reasonAr
+                }
+            }
+        }
+    }
+
+    fun completeRestoreToDestination(destinationUri: Uri) {
+        val item = _pendingRestoreItem.value ?: return
+        _pendingRestoreItem.value = null
+        viewModelScope.launch {
+            when (val outcome = quarantineVault.restoreToUri(item.vaultFileName, item.sha256Hash, destinationUri)) {
+                is VaultRestoreOutcome.Restored -> {
+                    quarantineVault.deleteVaultFile(item.vaultFileName)
+                    repository.deleteQuarantinedItem(item.itemKey)
+                    behavioralMonitor.recordQuarantineAction(
+                        restored = true,
+                        itemKey = item.itemKey,
+                        title = item.title,
+                        detail = "استُعيد الملف لوجهة مختارة عبر SAF بعد التحقق من SHA-256.",
+                    )
+                    _statusMessage.value = "تم فك تشفير «${item.title}» واستعادته للوجهة المحددة."
+                }
+                is VaultRestoreOutcome.NeedsDestinationPicker -> {
+                    _pendingRestoreItem.value = item
+                }
+                is VaultRestoreOutcome.Failed -> {
+                    _statusMessage.value = outcome.reasonAr
+                }
+            }
+        }
+    }
+
+    fun clearPendingRestoreItem() {
+        _pendingRestoreItem.value = null
+    }
+
+    fun permanentlyDeleteQuarantinedItem(itemKey: String) {
+        viewModelScope.launch {
+            val item = repository.getQuarantinedItemByKey(itemKey)
+                ?: quarantinedItems.value.firstOrNull { it.itemKey == itemKey }
+            if (item != null && item.vaultFileName.isNotBlank()) {
+                quarantineVault.deleteVaultFile(item.vaultFileName)
+            }
             repository.deleteQuarantinedItem(itemKey)
-            if (wasApp) {
-                repository.setFirewallRule(itemKey, title, isBlocked = false)
+            if (item != null && item.itemType == "APP") {
+                repository.setFirewallRule(itemKey, item.title, isBlocked = false)
                 SecurityFirewallVpnService.reload(app)
             }
-            _statusMessage.value = if (wasApp) {
-                "تمت استعادة التطبيق من الحجر الصحي ورفع حظر الشبكة عنه."
-            } else {
-                "تمت إزالة العنصر من الحجر الصحي."
-            }
+            _statusMessage.value = "تم حذف العنصر نهائياً من خزينة الحجر الصحي."
         }
     }
 
@@ -995,6 +1242,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
             }
             val summary = integrityMonitor.compareWithBaseline(apps)
             _integritySummary.value = summary
+            behavioralMonitor.evaluateIntegrityDrift(summary, behavioralEvents.value)
             _statusMessage.value = if (summary.capturedAtMillis == 0L) {
                 "لم يتم حفظ بصمة مرجعية بعد — اضغط «حفظ البصمة» أولاً."
             } else if (summary.alerts.isEmpty()) {
@@ -1038,11 +1286,15 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val report = canaryEngine.checkIntegrity()
             _canaryReport.value = report
-            if (report.overallStatus == CanaryTrapStatus.BREACHED && repository.settingsFlow.first().notificationsEnabled) {
-                ThreatAlertNotifier.notifyCanaryBreach(
-                    context = app,
-                    reason = report.breachReasonAr ?: "تم رصد عبث بأحد ملفات فخاخ الفدية!",
-                )
+            if (report.overallStatus == CanaryTrapStatus.BREACHED) {
+                val reason = report.breachReasonAr ?: "تم رصد عبث بأحد ملفات فخاخ الفدية!"
+                behavioralMonitor.recordCanaryBreach(reason)
+                if (repository.settingsFlow.first().notificationsEnabled) {
+                    ThreatAlertNotifier.notifyCanaryBreach(
+                        context = app,
+                        reason = reason,
+                    )
+                }
             }
             if (!silent) {
                 _statusMessage.value = when (report.overallStatus) {
@@ -1189,9 +1441,75 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     fun verifySignaturesFresh() {
         viewModelScope.launch {
-            delay(400L)
-            repository.setLastDbUpdateMillis(System.currentTimeMillis())
-            _statusMessage.value = "قاعدة القواعد المحلية محدثة وجاهزة (${com.example.security.engine.ThreatSignatureDatabase.totalRulesCount()} قاعدة)."
+            _isUpdatingRules.value = true
+            try {
+                val status = ruleRepository.verifyLocalIntegrity()
+                repository.setLastDbUpdateMillis(System.currentTimeMillis())
+                _statusMessage.value = "${status.verificationStatus.labelAr} (${status.rulesCount} قاعدة • v${status.versionName})."
+            } finally {
+                _isUpdatingRules.value = false
+            }
+        }
+    }
+
+    fun importRuleBundleUri(uri: Uri) {
+        viewModelScope.launch {
+            _isUpdatingRules.value = true
+            try {
+                val outcome = ruleRepository.importSignedBundleFromUri(uri, requireSignature = true)
+                applyRuleUpdateOutcomeMessage(outcome)
+            } finally {
+                _isUpdatingRules.value = false
+            }
+        }
+    }
+
+    fun downloadRuleBundleFromUrl(url: String) {
+        viewModelScope.launch {
+            _isUpdatingRules.value = true
+            try {
+                val outcome = ruleRepository.downloadAndApplySignedBundle(url, requireSignature = true)
+                applyRuleUpdateOutcomeMessage(outcome)
+            } finally {
+                _isUpdatingRules.value = false
+            }
+        }
+    }
+
+    private suspend fun applyRuleUpdateOutcomeMessage(outcome: RuleUpdateOutcome) {
+        when (outcome) {
+            is RuleUpdateOutcome.Success -> {
+                repository.setLastDbUpdateMillis(outcome.status.updatedAtMillis)
+                _statusMessage.value = "تم تطبيق حزمة القواعد الموقعة v${outcome.status.versionName} (+${outcome.addedCount} قاعدة)."
+            }
+            is RuleUpdateOutcome.AlreadyUpToDate -> {
+                _statusMessage.value = "القواعد محدثة مسبقاً على الإصدار v${outcome.versionName} (#${outcome.versionCode})."
+            }
+            is RuleUpdateOutcome.RejectedDowngrade -> {
+                _statusMessage.value = "رُفض التحديث لحماية النظام: الإصدار الوارد (#${outcome.incomingVersionCode}) أقدم من الحالي (#${outcome.currentVersionCode})."
+            }
+            is RuleUpdateOutcome.RejectedInvalidSignature -> {
+                _statusMessage.value = outcome.reason
+            }
+            is RuleUpdateOutcome.RejectedCorruptOrSchema -> {
+                _statusMessage.value = outcome.reason
+            }
+            is RuleUpdateOutcome.NetworkError -> {
+                _statusMessage.value = outcome.reason
+            }
+        }
+    }
+
+    fun clearBehavioralEvents() {
+        viewModelScope.launch {
+            repository.clearBehavioralEvents()
+            _statusMessage.value = "تم مسح سجل المؤشرات السلوكية المحلي."
+        }
+    }
+
+    fun setPreferFullFileScan(preferFull: Boolean) {
+        viewModelScope.launch {
+            repository.setPreferFullFileScan(preferFull)
         }
     }
 

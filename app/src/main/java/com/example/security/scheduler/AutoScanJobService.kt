@@ -47,17 +47,28 @@ class AutoScanJobService : JobService() {
                     .sortedByDescending { it.riskScore }
                     .firstOrNull { it.riskLevel != RiskLevel.SAFE }
                     ?.appName
+                val now = System.currentTimeMillis()
                 val postureWarnings = posture.count { it.riskLevel == RiskLevel.WARNING }
                 val postureCritical = posture.count { it.riskLevel == RiskLevel.CRITICAL }
+                val rulesOutdated = app.ruleRepository.status.value.isOutdated
+                val hasIncomplete = results.any {
+                    it.completionStatus != com.example.security.model.ScanCompletionStatus.COMPLETE
+                }
                 val score = scanner.calculateOverallScore(
                     apps = results,
                     quarantinedKeys = quarantined,
                     postureWarnings = postureWarnings,
                     postureCritical = postureCritical,
+                    lastScanMillis = now,
+                    wasPartialScan = hasIncomplete,
+                    rulesOutdated = rulesOutdated,
                 )
 
+                val behavioralMonitor = com.example.security.behavior.BehavioralMonitor(app.repository)
+                val existingEvents = app.repository.behavioralEventsFlow.first()
+                behavioralMonitor.recordMultiIndicatorSpikes(active, existingEvents)
+
                 val duration = System.currentTimeMillis() - start
-                val now = System.currentTimeMillis()
                 app.repository.insertScanRecord(
                     ScanRecordEntity(
                         scanType = "AUTO",
@@ -67,7 +78,7 @@ class AutoScanJobService : JobService() {
                         warningCount = warnings,
                         durationMillis = duration,
                         summary = if (critical + warnings == 0) {
-                            "فحص تلقائي سليم — لم تُرصد مخاطر"
+                            "فحص تلقائي: لم يُرصد تهديد وفق القواعد المحلية المتاحة"
                         } else {
                             "رُصد $critical خطورة عالية و$warnings ملاحظة للمراجعة"
                         },
@@ -75,17 +86,21 @@ class AutoScanJobService : JobService() {
                 )
                 app.repository.recordScanSummary(now, score, critical + warnings)
 
-                if (settings.notificationsEnabled && settings.ransomwareCanaryEnabled) {
+                if (settings.ransomwareCanaryEnabled) {
                     val canaryReport = RansomwareCanaryEngine(applicationContext).checkIntegrity()
                     if (canaryReport.overallStatus == CanaryTrapStatus.BREACHED) {
-                        ThreatAlertNotifier.notifyCanaryBreach(
-                            context = applicationContext,
-                            reason = canaryReport.breachReasonAr ?: "تم رصد عبث بأحد ملفات فخاخ الفدية!",
-                        )
+                        val reason = canaryReport.breachReasonAr ?: "تم رصد عبث بأحد ملفات فخاخ الفدية!"
+                        behavioralMonitor.recordCanaryBreach(reason)
+                        if (settings.notificationsEnabled) {
+                            ThreatAlertNotifier.notifyCanaryBreach(
+                                context = applicationContext,
+                                reason = reason,
+                            )
+                        }
                     }
                 }
 
-                // Automatic deep scan of user-authorized saved folders & SD cards
+                // Automatic scan of user-authorized saved folders & SD cards
                 if (settings.savedStorageUris.isNotEmpty()) {
                     val volScanner = com.example.security.engine.StorageVolumeScanner(applicationContext)
                     var totalFolderFiles = 0
@@ -97,6 +112,7 @@ class AutoScanJobService : JobService() {
                             val prog = volScanner.scanDocumentTree(
                                 treeUri = android.net.Uri.parse(uriStr),
                                 maxFiles = 100,
+                                scanLimitConfig = com.example.security.model.ScanLimitConfig.QUICK_PRESET,
                             ) {}
                             totalFolderFiles += prog.scannedFiles
                             folderThreats += prog.threatsFound
@@ -117,7 +133,7 @@ class AutoScanJobService : JobService() {
                                 warningCount = folderWarnings,
                                 durationMillis = 0L,
                                 summary = if (folderThreats + folderWarnings == 0) {
-                                    "فحص تلقائي للمجلدات المحفوظة ($totalFolderFiles ملف) — سليم"
+                                    "فحص تلقائي للمجلدات المحفوظة ($totalFolderFiles ملف) — لم يُرصد تهديد"
                                 } else {
                                     "فحص تلقائي للمجلدات: رُصد $folderThreats تهديد و$folderWarnings تحذير"
                                 },

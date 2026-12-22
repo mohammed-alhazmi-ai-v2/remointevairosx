@@ -40,7 +40,7 @@ data class SecuritySettings(
     val scanOnlyWhileCharging: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val lastScanMillis: Long = 0L,
-    val lastSecurityScore: Int = 100,
+    val lastSecurityScore: Int = 70,
     val lastThreatCount: Int = 0,
     val firewallLockdownMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -49,14 +49,15 @@ data class SecuritySettings(
     val totalBlockedBytes: Long = 0L,
     val savedStorageUris: Set<String> = emptySet(),
     val lastDbUpdateMillis: Long = 0L,
-    val dnsThreatGuardEnabled: Boolean = true,
+    val dnsThreatGuardEnabled: Boolean = false,
     val hasSeenOnboarding: Boolean = false,
     val webLinkProtectionEnabled: Boolean = true,
-    val ransomwareCanaryEnabled: Boolean = true,
+    val ransomwareCanaryEnabled: Boolean = false, // Explicit opt-in only
     val homographDetectorEnabled: Boolean = true,
     val clipboardGuardEnabled: Boolean = true,
     val integrityMonitorEnabled: Boolean = true,
     val manualFileScanEnabled: Boolean = true,
+    val preferFullFileScan: Boolean = false,
 )
 
 class SecurityPreferences(private val context: Context) {
@@ -88,6 +89,7 @@ class SecurityPreferences(private val context: Context) {
         val CLIPBOARD_GUARD = booleanPreferencesKey("clipboard_guard")
         val INTEGRITY_MONITOR = booleanPreferencesKey("integrity_monitor")
         val MANUAL_FILE_SCAN = booleanPreferencesKey("manual_file_scan")
+        val PREFER_FULL_FILE_SCAN = booleanPreferencesKey("prefer_full_file_scan")
     }
 
     val settingsFlow: Flow<SecuritySettings> = context.securityDataStore.data.map { prefs ->
@@ -104,13 +106,13 @@ class SecurityPreferences(private val context: Context) {
             realTimeInstallScanEnabled = prefs[Keys.REALTIME_INSTALL_SCAN] ?: true,
             externalStorageAlertEnabled = prefs[Keys.EXTERNAL_STORAGE_ALERT] ?: true,
             persistentFirewallEnabled = prefs[Keys.PERSISTENT_FIREWALL] ?: true,
-            dnsThreatGuardEnabled = prefs[Keys.DNS_THREAT_GUARD] ?: true,
+            dnsThreatGuardEnabled = prefs[Keys.DNS_THREAT_GUARD] ?: false,
             autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: true,
             autoScanInterval = interval,
             scanOnlyWhileCharging = prefs[Keys.SCAN_CHARGING_ONLY] ?: false,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             lastScanMillis = prefs[Keys.LAST_SCAN_MILLIS] ?: 0L,
-            lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: 100,
+            lastSecurityScore = prefs[Keys.LAST_SECURITY_SCORE] ?: 70,
             lastThreatCount = prefs[Keys.LAST_THREAT_COUNT] ?: 0,
             firewallLockdownMode = prefs[Keys.FIREWALL_LOCKDOWN] ?: false,
             themeMode = themeMode,
@@ -121,11 +123,12 @@ class SecurityPreferences(private val context: Context) {
             lastDbUpdateMillis = prefs[Keys.LAST_DB_UPDATE_MILLIS] ?: 0L,
             hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
             webLinkProtectionEnabled = prefs[Keys.WEB_LINK_PROTECTION] ?: true,
-            ransomwareCanaryEnabled = prefs[Keys.RANSOMWARE_CANARY] ?: true,
+            ransomwareCanaryEnabled = prefs[Keys.RANSOMWARE_CANARY] ?: false,
             homographDetectorEnabled = prefs[Keys.HOMOGRAPH_DETECTOR] ?: true,
             clipboardGuardEnabled = prefs[Keys.CLIPBOARD_GUARD] ?: true,
             integrityMonitorEnabled = prefs[Keys.INTEGRITY_MONITOR] ?: true,
             manualFileScanEnabled = prefs[Keys.MANUAL_FILE_SCAN] ?: true,
+            preferFullFileScan = prefs[Keys.PREFER_FULL_FILE_SCAN] ?: false,
         )
     }
 
@@ -243,5 +246,9 @@ class SecurityPreferences(private val context: Context) {
 
     suspend fun setManualFileScanEnabled(enabled: Boolean) {
         context.securityDataStore.edit { it[Keys.MANUAL_FILE_SCAN] = enabled }
+    }
+
+    suspend fun setPreferFullFileScan(preferFull: Boolean) {
+        context.securityDataStore.edit { it[Keys.PREFER_FULL_FILE_SCAN] = preferFull }
     }
 }

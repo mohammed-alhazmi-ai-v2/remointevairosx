@@ -9,7 +9,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.ContentPasteSearch
-import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Emergency
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -43,7 +41,6 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
@@ -64,15 +61,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.annotation.DrawableRes
 import com.example.R
+import com.example.data.local.BehavioralEventEntity
 import com.example.data.local.QuarantinedItemEntity
 import com.example.data.local.SecuritySettings
 import com.example.security.engine.AttackSurfaceReport
@@ -86,6 +82,7 @@ import com.example.security.engine.WifiSecurityReport
 import com.example.security.model.DeviceAuditItem
 import com.example.security.model.PermissionCategoryAudit
 import com.example.security.model.RiskLevel
+import com.example.security.model.ScanConfidence
 import com.example.security.model.UrlCheckResult
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.FeatureEnableDisableRow
@@ -138,9 +135,16 @@ fun ToolsScreen(
     onDisarmCanary: () -> Unit,
     onAnalyzeHomograph: (String) -> Unit,
     onActivatePanicLockdown: () -> Unit,
-    onRestoreQuarantined: (String) -> Unit,
+    behavioralEvents: List<BehavioralEventEntity>,
+    pendingRestoreItem: QuarantinedItemEntity?,
+    onConfirmRestoreQuarantined: (String) -> Unit,
+    onCompleteRestoreDestination: (Uri) -> Unit,
+    onCancelPendingRestore: () -> Unit,
+    onPermanentDeleteQuarantined: (String) -> Unit,
+    onClearBehavioralEvents: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val s = tr()
     if (activeSection != ToolSection.OVERVIEW) {
         BackHandler { onSelectSection(ToolSection.OVERVIEW) }
     }
@@ -159,6 +163,7 @@ fun ToolsScreen(
                 radarScore = attackSurfaceReport.averageScore,
                 wifiReport = wifiReport,
                 canaryStatus = canaryReport.overallStatus,
+                behavioralEvents = behavioralEvents,
                 onSelectSection = onSelectSection,
                 onSetWebLinkProtection = onSetWebLinkProtection,
                 onSetRansomwareCanary = onSetRansomwareCanary,
@@ -166,6 +171,7 @@ fun ToolsScreen(
                 onSetClipboardGuard = onSetClipboardGuard,
                 onSetIntegrityMonitor = onSetIntegrityMonitor,
                 onActivatePanicLockdown = onActivatePanicLockdown,
+                onClearBehavioralEvents = onClearBehavioralEvents,
             )
             ToolSection.RADAR_LAB -> AttackSurfaceRadarView(
                 securityScore = securityScore,
@@ -227,10 +233,15 @@ fun ToolsScreen(
                 categories = permissionCategories,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
             )
-            ToolSection.QUARANTINE -> QuarantineVaultView(
+            ToolSection.QUARANTINE -> EncryptedQuarantineVaultView(
                 items = quarantinedItems,
+                pendingRestoreItem = pendingRestoreItem,
+                isArabic = s.isArabic,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
-                onRestore = onRestoreQuarantined,
+                onConfirmRestore = onConfirmRestoreQuarantined,
+                onCompleteRestoreDestination = onCompleteRestoreDestination,
+                onCancelPendingRestore = onCancelPendingRestore,
+                onPermanentDelete = onPermanentDeleteQuarantined,
             )
         }
     }
@@ -246,6 +257,7 @@ private fun ToolsOverview(
     radarScore: Int,
     wifiReport: WifiSecurityReport,
     canaryStatus: CanaryTrapStatus,
+    behavioralEvents: List<BehavioralEventEntity>,
     onSelectSection: (ToolSection) -> Unit,
     onSetWebLinkProtection: (Boolean) -> Unit,
     onSetRansomwareCanary: (Boolean) -> Unit,
@@ -253,6 +265,7 @@ private fun ToolsOverview(
     onSetClipboardGuard: (Boolean) -> Unit,
     onSetIntegrityMonitor: (Boolean) -> Unit,
     onActivatePanicLockdown: () -> Unit,
+    onClearBehavioralEvents: () -> Unit,
 ) {
     val s = tr()
     LazyColumn(
@@ -458,14 +471,22 @@ private fun ToolsOverview(
         }
         item {
             ToolRowCard(
-                title = "الحجر الصحي والعزل",
-                subtitle = "إدارة التطبيقات والملفات المعزولة أو المتجاهلة",
-                badge = if (quarantinedCount == 0) "فارغ" else "$quarantinedCount عنصر",
+                title = if (s.isArabic) "الحجر الصحي المشفّر والعزل" else "Encrypted Quarantine Vault",
+                subtitle = if (s.isArabic) "إدارة الملفات المعزولة بـ AES-256-GCM والتطبيقات المجمّدة" else "Manage AES-256-GCM encrypted files and isolated apps",
+                badge = if (quarantinedCount == 0) (if (s.isArabic) "فارغ" else "Empty") else "$quarantinedCount",
                 badgeLevel = if (quarantinedCount == 0) RiskLevel.SAFE else RiskLevel.CRITICAL,
                 icon = Icons.Rounded.Lock,
                 iconResId = R.drawable.img_icon_storage,
                 onClick = { onSelectSection(ToolSection.QUARANTINE) },
                 testTag = "tool_quarantine",
+            )
+        }
+
+        item {
+            BehavioralEventsLogCard(
+                events = behavioralEvents,
+                isArabic = s.isArabic,
+                onClearEvents = onClearBehavioralEvents,
             )
         }
     }
@@ -950,7 +971,7 @@ private fun UrlCheckerView(
                                 fontWeight = FontWeight.Bold,
                                 color = statusColorFor(result.riskLevel),
                             )
-                            RiskBadge(level = result.riskLevel)
+                            RiskBadge(level = result.riskLevel, customLabel = result.confidence.labelAr)
                         }
                         Text(result.verdictAr, style = MaterialTheme.typography.bodyMedium)
                         if (isCheckingLive) {
@@ -959,6 +980,19 @@ private fun UrlCheckerView(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                        } else if (!result.dnsChecked || result.confidence == ScanConfidence.NOT_FULLY_SCANNED) {
+                            Surface(
+                                color = statusContainerFor(RiskLevel.WARNING).copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("url_offline_partial_notice"),
+                            ) {
+                                Text(
+                                    text = "تنبيه: تعذر إتمام التحقق الحي عبر الشبكة أو DNS (قد تكون غير متصل) — النتيجة تعتمد على القواعد المحلية للرابط فقط ولا تعني سلامة الوجهة الفعلية.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColorFor(RiskLevel.WARNING),
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
                         }
                         if (result.host.isNotBlank()) {
                             Text("النطاق المكتشف: ${result.host}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1061,104 +1095,3 @@ private fun PermissionAuditorView(
     }
 }
 
-@Composable
-private fun QuarantineVaultView(
-    items: List<QuarantinedItemEntity>,
-    onBack: () -> Unit,
-    onRestore: (String) -> Unit,
-) {
-    val context = LocalContext.current
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { SubScreenTopBar(title = "الحجر الصحي", onBack = onBack) }
-        if (items.isEmpty()) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_quarantine_empty),
-                            contentDescription = "الحجر الصحي فارغ",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(148.dp).clip(RoundedCornerShape(24.dp)),
-                        )
-                        Text("خزنة الحجر الصحي فارغة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "عند عزل أي تطبيق أو ملف مشبوه من شاشة الفحص سيظهر هنا لإدارته أو إزالته بأمان.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(items, key = { it.itemKey }) { item ->
-                val level = RiskLevel.entries.firstOrNull { it.name == item.riskLevel } ?: RiskLevel.WARNING
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, statusColorFor(level).copy(alpha = 0.35f)),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${if (item.status == "ISOLATED") "معزول" else "تم تجاهله"} • ${formatArabicDateTime(item.quarantinedAtMillis)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            RiskBadge(level = level)
-                        }
-                        Text(item.reason, style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (item.itemType == "APP") {
-                                Button(
-                                    onClick = {
-                                        val i = Intent(Intent.ACTION_DELETE).apply {
-                                            data = Uri.parse("package:${item.itemKey}")
-                                        }
-                                        context.startActivity(i)
-                                    },
-                                    modifier = Modifier.weight(1f).height(44.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Icon(Icons.Rounded.DeleteForever, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.size(4.dp))
-                                    Text("إلغاء التثبيت")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { onRestore(item.itemKey) },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Icon(Icons.Rounded.Restore, null, Modifier.size(16.dp))
-                                Spacer(Modifier.size(4.dp))
-                                Text("إزالة من القائمة")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

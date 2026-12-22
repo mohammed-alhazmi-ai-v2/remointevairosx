@@ -115,7 +115,9 @@ fun ScanScreen(
     savedStorageUris: Set<String>,
     openFileTabSignal: Int,
     manualFileScanEnabled: Boolean,
+    preferFullFileScan: Boolean,
     onSetManualFileScanEnabled: (Boolean) -> Unit,
+    onSetPreferFullFileScan: (Boolean) -> Unit,
     onStartScan: (ScanMode) -> Unit,
     onCancelScan: () -> Unit,
     onFileSelected: (Uri) -> Unit,
@@ -290,7 +292,34 @@ fun ScanScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    SegmentedButton(
+                                        selected = !preferFullFileScan,
+                                        onClick = { onSetPreferFullFileScan(false) },
+                                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                        modifier = Modifier.testTag("file_depth_quick"),
+                                    ) {
+                                        Text(
+                                            if (s.isArabic) "سريع (20 MB / 150 ملف)" else "Quick (20MB / 150)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    SegmentedButton(
+                                        selected = preferFullFileScan,
+                                        onClick = { onSetPreferFullFileScan(true) },
+                                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                        modifier = Modifier.testTag("file_depth_full"),
+                                    ) {
+                                        Text(
+                                            if (s.isArabic) "عميق (60 MB / 500 ملف)" else "Full (60MB / 500)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -612,10 +641,15 @@ fun ScanScreen(
                                     text = "تم فحص ${folderScanProgress.scannedFiles} ملف • تهديدات: ${folderScanProgress.threatsFound} • تحذيرات: ${folderScanProgress.warningsFound}",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
-                                if (folderScanProgress.limitReached || folderScanProgress.skippedUnreadableCount > 0) {
+                                if (folderScanProgress.limitReached || folderScanProgress.skippedUnreadableCount > 0 || folderScanProgress.notFullyScannedCount > 0) {
                                     val notes = buildList {
-                                        if (folderScanProgress.limitReached) {
-                                            add("تم تطبيق حد الفحص السريع للمجلد (250 ملفاً في كل جولة)")
+                                        if (folderScanProgress.timedOut) {
+                                            add("انتهت مهلة الجلسة المحددة (${folderScanProgress.scanModeLabel})")
+                                        } else if (folderScanProgress.limitReached) {
+                                            add("تم بلوغ حد الفحص (${folderScanProgress.scanModeLabel}: ${folderScanProgress.scannedFiles} ملف)")
+                                        }
+                                        if (folderScanProgress.notFullyScannedCount > 0) {
+                                            add("${folderScanProgress.notFullyScannedCount} ملف لم يكتمل فحصه الداخلي (حجم كبير/مشفر/أرشيف تالف)")
                                         }
                                         if (folderScanProgress.skippedUnreadableCount > 0) {
                                             add("تعذر قراءة ${folderScanProgress.skippedUnreadableCount} عنصر بسبب قيود النظام")
@@ -875,13 +909,13 @@ private fun AppAuditCard(
                         maxLines = 1,
                     )
                 }
-                RiskBadge(level = item.riskLevel)
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = "توسيع التفاصيل",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                    RiskBadge(level = item.riskLevel, customLabel = item.confidence.labelAr)
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = "توسيع التفاصيل",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
             AnimatedVisibility(visible = expanded) {
                 Column(
@@ -892,15 +926,33 @@ private fun AppAuditCard(
                         text = buildString {
                             append("الحزمة: ${item.packageName} • الإصدار ${item.versionName}")
                             if (item.targetSdkVersion > 0) {
-                                append(" • API ${item.targetSdkVersion}")
+                                append(" • targetSDK ${item.targetSdkVersion}")
+                            }
+                            if (item.minSdkVersion > 0) {
+                                append(" • minSDK ${item.minSdkVersion}")
                             }
                             if (item.exportedRiskCount > 0) {
                                 append(" • مكونات مكشوفة: ${item.exportedRiskCount}")
+                            }
+                            if (item.nativeLibCount > 0) {
+                                append(" • مكتبات .so: ${item.nativeLibCount}")
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        text = "حالة الفحص: ${item.completionStatus.labelAr} • ${item.confidence.labelAr}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (item.scanScopeNoteAr.isNotBlank()) {
+                        Text(
+                            text = item.scanScopeNoteAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (item.signingCertSha256Prefix.isNotEmpty()) {
                         Text(
                             text = if (item.isDebugSigned) {
@@ -921,7 +973,7 @@ private fun AppAuditCard(
                     }
                     if (item.findings.isEmpty()) {
                         Text(
-                            text = "لم تُرصد مؤشرات خطورة أو صلاحيات شاذة في هذا التطبيق.",
+                            text = "لم يُرصد تهديد أو مؤشر شاذ وفق القواعد المحلية المتاحة.",
                             style = MaterialTheme.typography.bodySmall,
                             color = statusColorFor(RiskLevel.SAFE),
                         )
@@ -932,9 +984,15 @@ private fun AppAuditCard(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
                                     Text(
-                                        text = f.titleAr,
+                                        text = buildString {
+                                            append(f.titleAr)
+                                            if (!f.ruleId.isNullOrBlank()) append(" [${f.ruleId}]")
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = statusColorFor(f.severity),
                                         fontWeight = FontWeight.Bold,
@@ -944,6 +1002,13 @@ private fun AppAuditCard(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
+                                    if (f.remediationAr.isNotBlank()) {
+                                        Text(
+                                            text = "التوصية: ${f.remediationAr}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1055,7 +1120,7 @@ private fun FileScanResultCard(
                     color = statusColorFor(result.riskLevel),
                     modifier = Modifier.weight(1f),
                 )
-                RiskBadge(level = result.riskLevel)
+                RiskBadge(level = result.riskLevel, customLabel = result.confidence.labelAr)
             }
             Text(text = result.verdictDetailAr, style = MaterialTheme.typography.bodySmall)
             Surface(
@@ -1068,7 +1133,8 @@ private fun FileScanResultCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text("الملف: ${result.fileName}", style = MaterialTheme.typography.labelLarge)
-                    Text("النوع الحقيقي: ${result.detectedFileType}", style = MaterialTheme.typography.bodySmall)
+                    Text("النوع الحقيقي: ${result.detectedFileType} • الوضع: ${result.scanModeLabel}", style = MaterialTheme.typography.bodySmall)
+                    Text("نطاق الفحص: ${result.completionStatus.labelAr}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text(
                         "الحجم: ${formatBytesArabic(result.sizeBytes)} • العشوائية: ${"%.2f".format(result.entropy)}",
                         style = MaterialTheme.typography.bodySmall,
@@ -1083,6 +1149,13 @@ private fun FileScanResultCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (result.matchedRuleIds.isNotEmpty()) {
+                        Text(
+                            "القواعد المطابقة: ${result.matchedRuleIds.joinToString("، ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColorFor(result.riskLevel),
+                        )
+                    }
                     if (!result.scanLimitsNoteAr.isNullOrBlank()) {
                         Text(
                             result.scanLimitsNoteAr,
@@ -1098,14 +1171,24 @@ private fun FileScanResultCard(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            f.titleAr,
+                            buildString {
+                                append(f.titleAr)
+                                if (!f.ruleId.isNullOrBlank()) append(" [${f.ruleId}]")
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = statusColorFor(f.severity),
                             fontWeight = FontWeight.Bold,
                         )
                         Text(f.detailAr, style = MaterialTheme.typography.bodySmall)
+                        if (f.remediationAr.isNotBlank()) {
+                            Text(
+                                "التوصية: ${f.remediationAr}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.local.AppLanguage
 import com.example.data.local.AutoScanInterval
+import com.example.data.local.BehavioralEventEntity
 import com.example.data.local.FirewallEventEntity
 import com.example.data.local.FirewallRuleEntity
 import com.example.data.local.QuarantinedItemEntity
@@ -21,6 +22,7 @@ class SecurityRepository(
     val quarantinedItemsFlow: Flow<List<QuarantinedItemEntity>> = dao.observeQuarantinedItems()
     val firewallRulesFlow: Flow<List<FirewallRuleEntity>> = dao.observeFirewallRules()
     val firewallEventsFlow: Flow<List<FirewallEventEntity>> = dao.observeFirewallEvents()
+    val behavioralEventsFlow: Flow<List<BehavioralEventEntity>> = dao.observeBehavioralEvents()
 
     suspend fun insertScanRecord(record: ScanRecordEntity) = dao.insertScanRecord(record)
 
@@ -29,10 +31,18 @@ class SecurityRepository(
     suspend fun recordScanSummary(timestampMillis: Long, score: Int, threatCount: Int) =
         preferences.recordScanSummary(timestampMillis, score, threatCount)
 
+    suspend fun getQuarantinedItemByKey(itemKey: String): QuarantinedItemEntity? =
+        dao.getQuarantinedItemByKey(itemKey)
+
     suspend fun upsertQuarantinedItem(item: QuarantinedItemEntity) =
         dao.upsertQuarantinedItem(item)
 
     suspend fun deleteQuarantinedItem(itemKey: String) = dao.deleteQuarantinedItem(itemKey)
+
+    suspend fun insertBehavioralEvent(event: BehavioralEventEntity) =
+        dao.insertBehavioralEvent(event)
+
+    suspend fun clearBehavioralEvents() = dao.clearBehavioralEvents()
 
     suspend fun setFirewallRule(packageName: String, appName: String, isBlocked: Boolean) {
         dao.upsertFirewallRule(
@@ -135,4 +145,7 @@ class SecurityRepository(
 
     suspend fun setManualFileScanEnabled(enabled: Boolean) =
         preferences.setManualFileScanEnabled(enabled)
+
+    suspend fun setPreferFullFileScan(preferFull: Boolean) =
+        preferences.setPreferFullFileScan(preferFull)
 }

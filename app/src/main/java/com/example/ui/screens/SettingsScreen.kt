@@ -92,8 +92,8 @@ import com.example.data.local.AppLanguage
 import com.example.data.local.AutoScanInterval
 import com.example.data.local.SecuritySettings
 import com.example.data.local.ThemeMode
-import com.example.security.engine.ThreatSignatureDatabase
 import com.example.security.notification.ThreatAlertNotifier
+import com.example.security.rules.RuleBundleStatus
 import com.example.ui.auth.isFirebaseConfigured
 import com.example.ui.components.FeatureEnableDisableRow
 import com.example.ui.components.FeatureIconArt
@@ -131,13 +131,16 @@ fun SettingsScreen(
     onSetIntegrityMonitor: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    ruleBundleStatus: RuleBundleStatus,
+    isUpdatingRules: Boolean,
     onRefreshSignatures: () -> Unit,
+    onImportSignedBundleUri: (Uri) -> Unit,
+    onDownloadBundleUrl: (String) -> Unit,
     onRunEicarTest: () -> Unit,
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val s = tr()
-    var showCategories by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -544,110 +547,20 @@ fun SettingsScreen(
                 }
             }
 
-            // Expanded Malware Categories & Signature Database Card
+            // Signed Rule Bundle Management & Updater Card
             item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { showCategories = !showCategories }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.Storage, null, tint = MaterialTheme.colorScheme.primary)
-                                Text(s.malwareDbTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            }
-                            Icon(
-                                if (showCategories) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = "عرض الفئات",
-                            )
-                        }
-                        Text(
-                            text = "الإصدار: ${ThreatSignatureDatabase.DB_VERSION} • ${ThreatSignatureDatabase.totalRulesCount()} قاعدة كشف نشطة",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (settings.lastDbUpdateMillis > 0L) {
-                            Text(
-                                text = "آخر تحقق من القواعد: ${formatArabicDateTime(settings.lastDbUpdateMillis)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        AnimatedVisibility(visible = showCategories) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ThreatSignatureDatabase.malwareCategories.forEach { cat ->
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                text = if (s.isArabic) "${cat.nameAr} • ${cat.rulesCount} قاعدة" else "${cat.nameEn} • ${cat.rulesCount} rules",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            Text(
-                                                text = cat.descriptionAr,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Button(
-                            onClick = onRefreshSignatures,
-                            modifier = Modifier.fillMaxWidth().height(46.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(s.updateSignatures)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = onRunEicarTest,
-                                modifier = Modifier.weight(1f).height(46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Icon(Icons.Rounded.Science, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(if (s.isArabic) "اختبار المحرك" else "Self-Test")
-                            }
-                            OutlinedButton(
-                                onClick = onClearHistory,
-                                modifier = Modifier.weight(1f).height(46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(if (s.isArabic) "مسح السجل" else "Clear Logs")
-                            }
-                        }
-                    }
-                }
+                RuleBundleManagementCard(
+                    status = ruleBundleStatus,
+                    isUpdating = isUpdatingRules,
+                    lastCheckMillis = settings.lastDbUpdateMillis,
+                    isOnline = isOnline,
+                    isArabic = s.isArabic,
+                    onVerifyLocalRules = onRefreshSignatures,
+                    onImportSignedBundleUri = onImportSignedBundleUri,
+                    onDownloadBundleUrl = onDownloadBundleUrl,
+                    onRunEicarTest = onRunEicarTest,
+                    onClearHistory = onClearHistory,
+                )
             }
 
             // Local Privacy & Android Platform Transparency Card

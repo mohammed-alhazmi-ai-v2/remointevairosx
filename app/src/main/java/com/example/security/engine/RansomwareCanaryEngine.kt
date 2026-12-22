@@ -30,6 +30,7 @@ data class CanaryTrapReport(
     val files: List<CanaryFileState>,
     val breachReasonAr: String? = null,
     val hasSharedStorageTraps: Boolean = false,
+    val scopeLimitationAr: String = "يراقب ملفات الطُعم الموضعية والمجلدات المرخصة عبر SAF فقط؛ ولا يعترض كل كتابة على النظام.",
 )
 
 /**

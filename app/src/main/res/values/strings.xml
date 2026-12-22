@@ -27,7 +27,7 @@
 
     <!-- Auto Scan Notification -->
     <string name="autoscan_notif_clean_title">اكتمل الفحص التلقائي</string>
-    <string name="autoscan_notif_clean_body">تم فحص %1$d تطبيق — جهازك آمن ولا توجد تهديدات عالية الخطورة.</string>
+    <string name="autoscan_notif_clean_body">تم فحص %1$d تطبيق — لم يُرصد تهديد وفق القواعد المحلية المتاحة.</string>
     <string name="autoscan_notif_alert_title">تنبيه أمني من الفحص التلقائي</string>
     <string name="autoscan_notif_alert_body">تم رصد %1$d تطبيق يحتاج لمراجعة أمنية من أصل %2$d تطبيق.</string>
 

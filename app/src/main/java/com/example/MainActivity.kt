@@ -283,6 +283,10 @@ private fun SecurityShieldRoot(
     val securityScore by viewModel.securityScore.collectAsStateWithLifecycle()
     val autoScanScheduled by viewModel.autoScanScheduled.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val ruleBundleStatus by viewModel.ruleBundleStatus.collectAsStateWithLifecycle()
+    val isUpdatingRules by viewModel.isUpdatingRules.collectAsStateWithLifecycle()
+    val behavioralEvents by viewModel.behavioralEvents.collectAsStateWithLifecycle()
+    val pendingRestoreItem by viewModel.pendingRestoreItem.collectAsStateWithLifecycle()
 
     val cloudProfileState: CloudUiState<UserSecurityProfile?> = if (cloudViewModel != null) {
         cloudViewModel.profileState.collectAsStateWithLifecycle().value
@@ -511,7 +515,9 @@ private fun SecurityShieldRoot(
                         savedStorageUris = settings.savedStorageUris,
                         openFileTabSignal = openFileTabSignal,
                         manualFileScanEnabled = settings.manualFileScanEnabled,
+                        preferFullFileScan = settings.preferFullFileScan,
                         onSetManualFileScanEnabled = { viewModel.setManualFileScanEnabled(it) },
+                        onSetPreferFullFileScan = { viewModel.setPreferFullFileScan(it) },
                         onStartScan = { viewModel.startScan(it) },
                         onCancelScan = { viewModel.cancelScan() },
                         onFileSelected = { viewModel.scanFileUri(it) },
@@ -582,7 +588,13 @@ private fun SecurityShieldRoot(
                         onDisarmCanary = { viewModel.disarmCanaryTraps() },
                         onAnalyzeHomograph = { viewModel.analyzeHomographUrl(it) },
                         onActivatePanicLockdown = { viewModel.activatePanicLockdown() },
-                        onRestoreQuarantined = { viewModel.restoreQuarantinedItem(it) },
+                        behavioralEvents = behavioralEvents,
+                        pendingRestoreItem = pendingRestoreItem,
+                        onConfirmRestoreQuarantined = { viewModel.restoreQuarantinedItem(it) },
+                        onCompleteRestoreDestination = { viewModel.completeRestoreToDestination(it) },
+                        onCancelPendingRestore = { viewModel.clearPendingRestoreItem() },
+                        onPermanentDeleteQuarantined = { viewModel.permanentlyDeleteQuarantinedItem(it) },
+                        onClearBehavioralEvents = { viewModel.clearBehavioralEvents() },
                         modifier = Modifier.weight(1f),
                     )
                     SecurityTab.SETTINGS -> SettingsScreen(
@@ -627,7 +639,11 @@ private fun SecurityShieldRoot(
                         onSetIntegrityMonitor = { viewModel.setIntegrityMonitorEnabled(it) },
                         onSetThemeMode = { viewModel.setThemeMode(it) },
                         onSetLanguage = { viewModel.setAppLanguage(it) },
+                        ruleBundleStatus = ruleBundleStatus,
+                        isUpdatingRules = isUpdatingRules,
                         onRefreshSignatures = { viewModel.verifySignaturesFresh() },
+                        onImportSignedBundleUri = { viewModel.importRuleBundleUri(it) },
+                        onDownloadBundleUrl = { viewModel.downloadRuleBundleFromUrl(it) },
                         onRunEicarTest = { viewModel.runEicarSelfTest() },
                         onClearHistory = { viewModel.clearScanHistory() },
                         modifier = Modifier.weight(1f),

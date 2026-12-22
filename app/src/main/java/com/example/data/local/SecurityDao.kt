@@ -23,6 +23,9 @@ interface SecurityDao {
     @Query("SELECT * FROM quarantined_items ORDER BY quarantinedAtMillis DESC")
     fun observeQuarantinedItems(): Flow<List<QuarantinedItemEntity>>
 
+    @Query("SELECT * FROM quarantined_items WHERE itemKey = :itemKey LIMIT 1")
+    suspend fun getQuarantinedItemByKey(itemKey: String): QuarantinedItemEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuarantinedItem(item: QuarantinedItemEntity)
 
@@ -51,4 +54,14 @@ interface SecurityDao {
 
     @Query("DELETE FROM firewall_events")
     suspend fun clearFirewallEvents()
+
+    // Behavioral local timeline events
+    @Query("SELECT * FROM behavioral_events ORDER BY timestampMillis DESC LIMIT 100")
+    fun observeBehavioralEvents(): Flow<List<BehavioralEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBehavioralEvent(event: BehavioralEventEntity)
+
+    @Query("DELETE FROM behavioral_events")
+    suspend fun clearBehavioralEvents()
 }

@@ -9,11 +9,18 @@ import android.os.Build
 import com.example.security.model.AppAuditResult
 import com.example.security.model.RiskFinding
 import com.example.security.model.RiskLevel
+import com.example.security.model.ScanCompletionStatus
+import com.example.security.model.ScanConfidence
+import com.example.security.rules.RuleMatchType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 class AppSecurityScanner(private val context: Context) {
 
@@ -30,17 +37,25 @@ class AppSecurityScanner(private val context: Context) {
             pm.queryIntentActivities(launcherIntent, 0)
         }
         val pkgNames = resolved.mapNotNull { it.activityInfo?.packageName }.distinct()
+        val mainActivitiesByPkg = resolved.groupBy(
+            keySelector = { it.activityInfo?.packageName.orEmpty() },
+            valueTransform = { it.activityInfo?.name.orEmpty() },
+        )
+
         @Suppress("DEPRECATION")
         val legacyFlags = PackageManager.GET_PERMISSIONS or
+            PackageManager.GET_ACTIVITIES or
             PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or
             PackageManager.GET_PROVIDERS or
             PackageManager.GET_SIGNATURES
         pkgNames.mapNotNull { pkg ->
+            currentCoroutineContext().ensureActive()
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val flags = PackageManager.GET_PERMISSIONS.toLong() or
                         PackageManager.GET_SIGNING_CERTIFICATES.toLong() or
+                        PackageManager.GET_ACTIVITIES.toLong() or
                         PackageManager.GET_SERVICES.toLong() or
                         PackageManager.GET_RECEIVERS.toLong() or
                         PackageManager.GET_PROVIDERS.toLong()
@@ -49,6 +64,7 @@ class AppSecurityScanner(private val context: Context) {
                     @Suppress("DEPRECATION")
                     val flags = PackageManager.GET_PERMISSIONS or
                         PackageManager.GET_SIGNING_CERTIFICATES or
+                        PackageManager.GET_ACTIVITIES or
                         PackageManager.GET_SERVICES or
                         PackageManager.GET_RECEIVERS or
                         PackageManager.GET_PROVIDERS
@@ -63,14 +79,20 @@ class AppSecurityScanner(private val context: Context) {
             }
         }.sortedBy {
             it.applicationInfo?.loadLabel(pm)?.toString() ?: it.packageName
+        }.also {
+            lastMainActivitiesByPkg = mainActivitiesByPkg
         }
     }
+
+    @Volatile
+    private var lastMainActivitiesByPkg: Map<String, List<String>> = emptyMap()
 
     suspend fun inspectPackage(
         packageInfo: PackageInfo,
         computeApkHash: Boolean,
         includeIcons: Boolean = true,
     ): AppAuditResult = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         val pm = context.packageManager
         val appInfo = packageInfo.applicationInfo
         val packageName = packageInfo.packageName
@@ -82,6 +104,13 @@ class AppSecurityScanner(private val context: Context) {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             (appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC) != 0
         val targetSdk = appInfo?.targetSdkVersion ?: 0
+        val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo?.minSdkVersion ?: 0 else 0
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode.toLong()
+        }
         val isSelf = packageName == context.packageName
         val versionName = packageInfo.versionName ?: "1.0"
         val requestedPermissions = packageInfo.requestedPermissions?.toList().orEmpty()
@@ -93,48 +122,88 @@ class AppSecurityScanner(private val context: Context) {
             ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
 
         val certAudit = inspectSigningCertificate(packageInfo)
-        val exportedRisks = countUnprotectedExportedComponents(packageInfo)
+        val exportedRisks = countUnprotectedExportedComponents(
+            packageInfo = packageInfo,
+            mainLauncherActivities = lastMainActivitiesByPkg[packageName].orEmpty().toSet(),
+        )
 
+        val configRules = ThreatSignatureDatabase.rulesFor(RuleMatchType.MANIFEST_CONFIG)
+            .associateBy { it.pattern }
         val findings = mutableListOf<RiskFinding>()
         var score = 0
+        var strongMalwareIndicators = 0
+        var hasExactSignatureMatch = false
 
-        // 1. Sideloaded check
+        // 1. Sideloaded check (Warning/Risk factor, not conclusive malware by itself)
         if (!isSystem && !isSelf && installerSource != null &&
             !ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
         ) {
-            score += 24
+            score += 22
             findings.add(
                 RiskFinding(
                     titleAr = "مثبت من مصدر خارجي",
+                    titleEn = "Sideloaded / non-store installer",
                     detailAr = "تم التثبيت عبر ($installerSource) وليس من متجر رسمي معتمد.",
+                    detailEn = "Installed via ($installerSource) rather than a known official store.",
                     severity = RiskLevel.WARNING,
-                    points = 24,
+                    points = 22,
+                    confidence = ScanConfidence.WARNING,
+                    remediationAr = "تحقق من موثوقية مصدر التثبيت وتطابق شهادة التوقيع.",
                 )
             )
         }
 
-        // 2. Debuggable build check (risky for third-party non-self apps)
+        // 2. Debuggable build check
         if (!isSystem && !isSelf && isDebuggable) {
-            score += 28
+            val cfgRule = configRules["flag_debuggable"]
+            val pts = cfgRule?.points ?: 28
+            score += pts
+            strongMalwareIndicators++
             findings.add(
                 RiskFinding(
-                    titleAr = "تطبيق بصيغة تصحيح (Debuggable)",
+                    titleAr = cfgRule?.titleAr ?: "تطبيق بصيغة تصحيح (Debuggable)",
+                    titleEn = cfgRule?.titleEn ?: "Debuggable release build",
                     detailAr = "التطبيقات المنشورة لا يجب أن تتيح وضع التصحيح لأنه يسهل التلاعب ببياناتها.",
-                    severity = RiskLevel.CRITICAL,
-                    points = 28,
+                    severity = RiskLevel.WARNING,
+                    points = pts,
+                    ruleId = cfgRule?.id,
+                    categoryId = cfgRule?.category?.id,
+                    confidence = ScanConfidence.WARNING,
                 )
             )
         }
 
-        // 2b. Debug-signed certificate check (repackaged / tampered APK indicator)
+        // 2b. Debug-signed certificate check
         if (!isSystem && !isSelf && certAudit.isDebugSigned) {
-            score += 34
+            val cfgRule = configRules["debug_signing_cert"]
+            val pts = cfgRule?.points ?: 34
+            score += pts
+            strongMalwareIndicators++
             findings.add(
                 RiskFinding(
-                    titleAr = "موقّع بشهادة مطورين غير رسمية (Debug Key)",
-                    detailAr = "التطبيق موقّع بمفتاح اختبار (Android Debug) وهو مؤشر قوي على تطبيق معدّل أو غير أصلي.",
+                    titleAr = cfgRule?.titleAr ?: "موقّع بشهادة مطورين غير رسمية (Debug Key)",
+                    titleEn = cfgRule?.titleEn ?: "Signed with Android Debug certificate",
+                    detailAr = "التطبيق موقّع بمفتاح اختبار (Android Debug) وهو مؤشر على نسخة تطويرية أو معاد تجميعها.",
                     severity = RiskLevel.CRITICAL,
-                    points = 34,
+                    points = pts,
+                    ruleId = cfgRule?.id,
+                    categoryId = cfgRule?.category?.id,
+                    confidence = ScanConfidence.SUSPICIOUS,
+                )
+            )
+        }
+
+        // 2b-bis. Signing certificate rotation / multi-signer check
+        if (!isSystem && !isSelf && certAudit.hasCertRotation) {
+            score += 10
+            findings.add(
+                RiskFinding(
+                    titleAr = "تدوير شهادة التوقيع أو تعدد الموقّعين",
+                    titleEn = "Certificate rotation or multiple signers",
+                    detailAr = "يحمل التطبيق أكثر من شهادة في سلسلة التوقيع؛ قد يكون تحديثاً مشروعاً أو يستحق مراجعة المصدر.",
+                    severity = RiskLevel.WARNING,
+                    points = 10,
+                    confidence = ScanConfidence.WARNING,
                 )
             )
         }
@@ -144,12 +213,15 @@ class AppSecurityScanner(private val context: Context) {
             val labelHomograph = HomographTyposquatAnalyzer.analyze(appName)
             if (labelHomograph.homographChars.isNotEmpty()) {
                 score += 36
+                strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "انتحال بصري في اسم التطبيق",
+                        titleEn = "Visual homograph in app name",
                         detailAr = "اسم التطبيق يحتوي على أحرف مموهة قد تهدف لتقليد تطبيقات رسمية معروفة.",
                         severity = RiskLevel.CRITICAL,
                         points = 36,
+                        confidence = ScanConfidence.SUSPICIOUS,
                     )
                 )
             } else {
@@ -160,12 +232,15 @@ class AppSecurityScanner(private val context: Context) {
                 }
                 if (spoofedBrand != null && !isOfficialStore) {
                     score += 42
+                    strongMalwareIndicators++
                     findings.add(
                         RiskFinding(
                             titleAr = "احتمال تطبيق مزيف ينتحل اسم (${spoofedBrand.key})",
+                            titleEn = "Potential brand impersonation (${spoofedBrand.key})",
                             detailAr = "يحمل اسم العلامة التجارية لكن معرّف الحزمة ($packageName) لا ينتمي للمصدر الرسمي.",
                             severity = RiskLevel.CRITICAL,
                             points = 42,
+                            confidence = ScanConfidence.SUSPICIOUS,
                         )
                     )
                 }
@@ -174,26 +249,37 @@ class AppSecurityScanner(private val context: Context) {
 
         // 2d. Exported unprotected IPC components & weak manifest flags
         if (!isSystem && !isSelf && exportedRisks > 0) {
+            val cfgRule = configRules["unprotected_exported_ipc"]
             val pts = (exportedRisks * 6).coerceAtMost(20)
             score += pts
             findings.add(
                 RiskFinding(
                     titleAr = "مكونات مكشوفة بدون حماية ($exportedRisks)",
-                    detailAr = "يحتوي التطبيق على خدمات أو مزودات بيانات مُصدّرة (Exported) دون صلاحية وصول مما يعرّض بياناته للاستغلال.",
-                    severity = if (exportedRisks >= 3) RiskLevel.WARNING else RiskLevel.SAFE,
+                    titleEn = "Unprotected exported components ($exportedRisks)",
+                    detailAr = "يحتوي التطبيق على أنشطة غير رئيسية أو خدمات أو مزودات مُصدّرة (Exported) دون صلاحية وصول.",
+                    severity = RiskLevel.WARNING,
                     points = pts,
+                    ruleId = cfgRule?.id,
+                    categoryId = cfgRule?.category?.id,
+                    confidence = ScanConfidence.WARNING,
                 )
             )
         }
 
         if (!isSystem && !isSelf && cleartextAllowed) {
-            score += 12
+            val cfgRule = configRules["flag_cleartext_traffic"]
+            val pts = cfgRule?.points ?: 12
+            score += pts
             findings.add(
                 RiskFinding(
-                    titleAr = "يسمح باتصال HTTP غير مشفر",
-                    detailAr = "يتيح التطبيق إرسال بيانات بدون تشفير TLS مما يعرضها للاعتراض على شبكات Wi-Fi.",
+                    titleAr = cfgRule?.titleAr ?: "يسمح باتصال HTTP غير مشفر",
+                    titleEn = cfgRule?.titleEn ?: "Cleartext HTTP traffic allowed",
+                    detailAr = "يتيح التطبيق إرسال بيانات بدون تشفير TLS مما يعرضها للاعتراض على الشبكات العامة.",
                     severity = RiskLevel.WARNING,
-                    points = 12,
+                    points = pts,
+                    ruleId = cfgRule?.id,
+                    categoryId = cfgRule?.category?.id,
+                    confidence = ScanConfidence.WARNING,
                 )
             )
         }
@@ -203,14 +289,16 @@ class AppSecurityScanner(private val context: Context) {
             findings.add(
                 RiskFinding(
                     titleAr = "مستوى استهداف أندرويد قديم (API $targetSdk)",
-                    detailAr = "التطبيق يستهدف إصداراً قديماً ويتجاوز قيود حماية التخزين والصلاحيات الحديثة.",
+                    titleEn = "Legacy targetSdkVersion (API $targetSdk)",
+                    detailAr = "التطبيق يستهدف إصداراً قديماً وقد يتجاوز بعض قيود الصلاحيات والتخزين الحديثة.",
                     severity = RiskLevel.WARNING,
                     points = 16,
+                    confidence = ScanConfidence.WARNING,
                 )
             )
         }
 
-        // 3. Individual sensitive permission rules
+        // 3. Individual sensitive permission rules (multi-indicator: never escalates to DETECTED alone)
         val matchedRules = ThreatSignatureDatabase.sensitivePermissionRules.filter {
             requestedPermissions.contains(it.permission)
         }
@@ -219,19 +307,27 @@ class AppSecurityScanner(private val context: Context) {
         if (!isSystem && !isSelf) {
             val highWeightRules = matchedRules.filter { it.riskWeight >= 16 }
             highWeightRules.forEach { rule ->
-                score += rule.riskWeight
+                // Dampen single high-weight permission score if from official store with no toxic combos
+                val weightedPts = if (isOfficialStore) (rule.riskWeight * 0.65).toInt() else rule.riskWeight
+                score += weightedPts
                 findings.add(
                     RiskFinding(
                         titleAr = "صلاحية حساسة: ${rule.labelAr}",
+                        titleEn = "Sensitive permission: ${rule.labelEn}",
                         detailAr = rule.explanationAr,
-                        severity = if (rule.riskWeight >= 25) RiskLevel.CRITICAL else RiskLevel.WARNING,
-                        points = rule.riskWeight,
+                        detailEn = rule.explanationEn,
+                        severity = RiskLevel.WARNING,
+                        points = weightedPts,
+                        ruleId = rule.ruleId.ifBlank { null },
+                        confidence = ScanConfidence.WARNING,
+                        remediationAr = rule.remediationAr,
+                        falsePositiveRisk = "HIGH",
                     )
                 )
             }
         }
 
-        // 4. Dangerous permission combinations (Trojan / Spyware behavioral heuristics)
+        // 4. Dangerous permission combinations (Multi-indicator behavioral heuristics)
         val hasInternet = requestedPermissions.contains("android.permission.INTERNET")
         val hasSms = requestedPermissions.contains("android.permission.READ_SMS") ||
             requestedPermissions.contains("android.permission.RECEIVE_SMS")
@@ -246,102 +342,159 @@ class AppSecurityScanner(private val context: Context) {
 
         if (!isSystem && !isSelf) {
             if (hasSms && hasInternet) {
-                score += 25
+                score += 24
+                if (!isOfficialStore) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
-                        titleAr = "تركيبة خطرة: رسائل نصية + إنترنت",
-                        detailAr = "الجمع بين قراءة الرسائل والاتصال بالشبكة يُعد مؤشراً يحتاج لمراجعة دقيقة.",
-                        severity = RiskLevel.CRITICAL,
-                        points = 25,
+                        titleAr = "تركيبة صلاحيات تستدعي المراجعة: رسائل نصية + إنترنت",
+                        detailAr = "الجمع بين قراءة الرسائل والاتصال بالشبكة يُعد مؤشراً يحتاج لمراجعة غرض التطبيق.",
+                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        points = 24,
+                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
             if (hasAccessibility && hasOverlay) {
-                score += 30
+                score += 28
+                if (!isOfficialStore) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
-                        titleAr = "تركيبة خطرة: إمكانية الوصول + الظهور فوق التطبيقات",
-                        detailAr = "نمط شائع في هجمات سرقة البيانات المصرفية والتحكم غير المصرح به.",
-                        severity = RiskLevel.CRITICAL,
-                        points = 30,
+                        titleAr = "تركيبة صلاحيات حساسة: إمكانية الوصول + الظهور فوق التطبيقات",
+                        detailAr = "تركيبة قد تُستغل في هجمات النقر أو قراءة الشاشة إذا لم تكن من تطبيق موثوق.",
+                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        points = 28,
+                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
             if (hasNotifListener && hasInternet && !isOfficialStore) {
                 score += 28
+                strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "خطر اعتراض الإشعارات ورموز التحقق",
                         detailAr = "التطبيق يطلب قراءة الإشعارات مع اتصال بالشبكة ومصدره غير رسمي.",
                         severity = RiskLevel.CRITICAL,
                         points = 28,
+                        confidence = ScanConfidence.SUSPICIOUS,
                     )
                 )
             }
             if (hasDeviceAdmin && hasOverlay) {
-                score += 30
+                score += 28
+                if (!isOfficialStore) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
-                        titleAr = "نمط برنامج فدية: مسؤول الجهاز + تغطية الشاشة",
-                        detailAr = "هذا الجمع قد يُستغل لقفل الجهاز أو منع إزالة التطبيق.",
-                        severity = RiskLevel.CRITICAL,
-                        points = 30,
+                        titleAr = "تركيبة صلاحيات قفل الشاشة: مسؤول الجهاز + تغطية الشاشة",
+                        detailAr = "هذا الجمع يحتاج مراجعة فورية عند ظهوره خارج تطبيقات إدارة الأجهزة المؤسسية.",
+                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        points = 28,
+                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
             if (hasAudio && (hasLocation || hasCallLog) && hasInternet && !isOfficialStore) {
                 score += 24
+                strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
-                        titleAr = "احتمال تجسس: ميكروفون + تتبع + مصدر خارجي",
+                        titleAr = "مؤشر تجسس محتمل: ميكروفون + تتبع + مصدر خارجي",
                         detailAr = "يجمع التطبيق صلاحيات تتبع صوتي ومكاني أو سجل مكالمات وهو مثبت خارج المتاجر الرسمية.",
                         severity = RiskLevel.WARNING,
                         points = 24,
+                        confidence = ScanConfidence.SUSPICIOUS,
                     )
                 )
             }
         }
 
-        // 5. Optional real APK SHA-256 signature & embedded dropper inspection
+        // 5. Optional real APK SHA-256 signature & deep DEX / embedded dropper inspection
         var shaPrefix = ""
+        var nativeLibCount = 0
+        var completion = if (computeApkHash) ScanCompletionStatus.COMPLETE else ScanCompletionStatus.PARTIAL
         if (computeApkHash && appInfo?.sourceDir != null) {
-            val fullHash = computeSha256OfFile(appInfo.sourceDir)
-            if (fullHash != null) {
-                shaPrefix = fullHash.take(16)
-                val match = ThreatSignatureDatabase.knownSignatureHashes[fullHash.lowercase()]
-                if (match != null) {
-                    score += 80
-                    findings.add(
-                        RiskFinding(
-                            titleAr = "تطابق بصمة تهديد معروفة",
-                            detailAr = match.first,
-                            severity = match.second,
-                            points = 80,
+            val apkFile = File(appInfo.sourceDir)
+            if (!apkFile.canRead() || apkFile.length() > MAX_APK_HASH_BYTES) {
+                completion = ScanCompletionStatus.PARTIAL
+            } else {
+                val fullHash = computeSha256OfFile(appInfo.sourceDir)
+                if (fullHash != null) {
+                    shaPrefix = fullHash.take(16)
+                    val matchedRule = ThreatSignatureDatabase.findSha256Rule(fullHash)
+                    if (matchedRule != null) {
+                        score += 85
+                        hasExactSignatureMatch = true
+                        strongMalwareIndicators += 2
+                        findings.add(
+                            RiskFinding(
+                                titleAr = "تطابق بصمة تهديد معروفة",
+                                titleEn = matchedRule.titleEn,
+                                detailAr = matchedRule.titleAr,
+                                detailEn = matchedRule.detailEn,
+                                severity = matchedRule.severity,
+                                points = 85,
+                                ruleId = matchedRule.id,
+                                categoryId = matchedRule.category.id,
+                                confidence = ScanConfidence.DETECTED,
+                                remediationAr = matchedRule.remediationAr,
+                            )
                         )
-                    )
+                    }
+                } else {
+                    completion = ScanCompletionStatus.PARTIAL
                 }
-            }
-            if (!isSystem && !isSelf) {
-                val suspiciousEmbedded = findSuspiciousApkEntries(appInfo.sourceDir)
-                if (suspiciousEmbedded.isNotEmpty()) {
-                    score += 26
+
+                val apkDeepAudit = inspectApkArchiveStructure(appInfo.sourceDir, inspectDex = !isSystem && !isSelf)
+                nativeLibCount = apkDeepAudit.nativeLibCount
+                if (!apkDeepAudit.completed) {
+                    completion = ScanCompletionStatus.PARTIAL
+                }
+                if (!isSystem && !isSelf && apkDeepAudit.embeddedDroppers.isNotEmpty()) {
+                    score += 28
+                    strongMalwareIndicators++
                     findings.add(
                         RiskFinding(
                             titleAr = "ملفات تنفيذية أو حزم مخفية داخل APK",
-                            detailAr = "تم العثور داخل الحزمة على: ${suspiciousEmbedded.take(3).joinToString(", ")}",
-                            severity = RiskLevel.WARNING,
-                            points = 26,
+                            detailAr = "تم العثور داخل الحزمة على: ${apkDeepAudit.embeddedDroppers.take(4).joinToString(", ")}",
+                            severity = RiskLevel.CRITICAL,
+                            points = 28,
+                            confidence = ScanConfidence.SUSPICIOUS,
                         )
                     )
+                }
+                if (!isSystem && !isSelf && apkDeepAudit.dexIndicators.isNotEmpty()) {
+                    apkDeepAudit.dexIndicators.forEach { f ->
+                        score += f.points
+                        if (f.severity == RiskLevel.CRITICAL) strongMalwareIndicators++
+                        findings.add(f)
+                    }
                 }
             }
         }
 
         val cappedScore = score.coerceIn(0, 100)
         val riskLevel = when {
-            cappedScore >= 55 -> RiskLevel.CRITICAL
+            hasExactSignatureMatch || cappedScore >= 55 -> RiskLevel.CRITICAL
             cappedScore >= 22 -> RiskLevel.WARNING
             else -> RiskLevel.SAFE
+        }
+
+        val confidence = when {
+            hasExactSignatureMatch || strongMalwareIndicators >= 2 -> ScanConfidence.DETECTED
+            riskLevel == RiskLevel.CRITICAL -> ScanConfidence.SUSPICIOUS
+            riskLevel == RiskLevel.WARNING -> ScanConfidence.WARNING
+            else -> ScanConfidence.NO_KNOWN_THREAT
+        }
+
+        val scopeNote = buildString {
+            append(
+                if (computeApkHash) {
+                    "شمل الفحص: الأذونات، الشهادة، المكوّنات المكشوفة، وبصمة SHA-256 + DEX"
+                } else {
+                    "فحص سريع للأذونات والشهادة ومصدر التثبيت (دون تحليل DEX/SHA-256 الكامل)"
+                }
+            )
+            if (nativeLibCount > 0) append(" • $nativeLibCount مكتبة .so أصلية")
         }
 
         val icon = if (includeIcons) {
@@ -364,7 +517,7 @@ class AppSecurityScanner(private val context: Context) {
             dangerousPermissions = dangerousPerms,
             riskScore = cappedScore,
             riskLevel = riskLevel,
-            findings = findings.sortedByDescending { it.points },
+            findings = findings.distinctBy { it.titleAr }.sortedByDescending { it.points },
             sha256Prefix = shaPrefix,
             lastUpdateTime = packageInfo.lastUpdateTime,
             icon = icon,
@@ -374,30 +527,42 @@ class AppSecurityScanner(private val context: Context) {
             exportedRiskCount = exportedRisks,
             allowBackupExposed = allowBackup,
             cleartextTrafficAllowed = cleartextAllowed,
+            versionCode = versionCode,
+            minSdkVersion = minSdk,
+            hasCertificateRotation = certAudit.hasCertRotation,
+            nativeLibCount = nativeLibCount,
+            confidence = confidence,
+            completionStatus = completion,
+            scanScopeNoteAr = scopeNote,
         )
     }
 
     private data class CertAudit(
         val sha256Prefix: String,
         val isDebugSigned: Boolean,
+        val hasCertRotation: Boolean,
     )
 
     private fun inspectSigningCertificate(packageInfo: PackageInfo): CertAudit {
         return try {
+            var hasCertRotation = false
             val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = packageInfo.signingInfo
-                val certs = if (info?.hasMultipleSigners() == true) {
-                    info.apkContentsSigners
-                } else {
-                    info?.signingCertificateHistory
+                val history = info?.signingCertificateHistory
+                val multiple = info?.hasMultipleSigners() == true
+                if (multiple || (history != null && history.size > 1)) {
+                    hasCertRotation = true
                 }
+                val certs = if (multiple) info?.apkContentsSigners else history
                 certs?.firstOrNull()?.toByteArray()
             } else {
                 @Suppress("DEPRECATION")
-                packageInfo.signatures?.firstOrNull()?.toByteArray()
+                val sigs = packageInfo.signatures
+                if (sigs != null && sigs.size > 1) hasCertRotation = true
+                sigs?.firstOrNull()?.toByteArray()
             }
             if (sigBytes == null || sigBytes.isEmpty()) {
-                return CertAudit("", false)
+                return CertAudit("", false, hasCertRotation)
             }
             val shaPrefix = MessageDigest.getInstance("SHA-256")
                 .digest(sigBytes)
@@ -415,14 +580,22 @@ class AppSecurityScanner(private val context: Context) {
                 }
             } catch (_: Exception) {
             }
-            CertAudit(shaPrefix, isDebug)
+            CertAudit(shaPrefix, isDebug, hasCertRotation)
         } catch (_: Exception) {
-            CertAudit("", false)
+            CertAudit("", false, false)
         }
     }
 
-    private fun countUnprotectedExportedComponents(packageInfo: PackageInfo): Int {
+    private fun countUnprotectedExportedComponents(
+        packageInfo: PackageInfo,
+        mainLauncherActivities: Set<String>,
+    ): Int {
         var count = 0
+        packageInfo.activities?.forEach { act ->
+            if (act.exported && act.permission.isNullOrBlank() && !mainLauncherActivities.contains(act.name)) {
+                count++
+            }
+        }
         packageInfo.services?.forEach { svc ->
             if (svc.exported && svc.permission.isNullOrBlank()) count++
         }
@@ -448,10 +621,10 @@ class AppSecurityScanner(private val context: Context) {
         }
     }
 
-    private fun computeSha256OfFile(path: String): String? {
+    private suspend fun computeSha256OfFile(path: String): String? {
         return try {
             val file = File(path)
-            if (!file.exists() || !file.canRead() || file.length() > 150L * 1024L * 1024L) {
+            if (!file.exists() || !file.canRead() || file.length() > MAX_APK_HASH_BYTES) {
                 return null
             }
             val digest = MessageDigest.getInstance("SHA-256")
@@ -459,6 +632,7 @@ class AppSecurityScanner(private val context: Context) {
                 val buffer = ByteArray(16 * 1024)
                 var read = stream.read(buffer)
                 while (read > 0) {
+                    currentCoroutineContext().ensureActive()
                     digest.update(buffer, 0, read)
                     read = stream.read(buffer)
                 }
@@ -469,42 +643,138 @@ class AppSecurityScanner(private val context: Context) {
         }
     }
 
-    private fun findSuspiciousApkEntries(apkPath: String): List<String> {
-        val found = mutableListOf<String>()
+    private data class ApkStructureAudit(
+        val embeddedDroppers: List<String>,
+        val dexIndicators: List<RiskFinding>,
+        val nativeLibCount: Int,
+        val completed: Boolean,
+    )
+
+    private suspend fun inspectApkArchiveStructure(
+        apkPath: String,
+        inspectDex: Boolean,
+    ): ApkStructureAudit {
+        val foundDroppers = mutableListOf<String>()
+        val dexFindings = mutableListOf<RiskFinding>()
+        val seenRuleIds = HashSet<String>()
+        var nativeLibs = 0
+        var completed = true
+        val dexRules = ThreatSignatureDatabase.rulesFor(RuleMatchType.APK_BINARY_INDICATOR)
+            .filter {
+                it.pattern.equals("inmemorydexclassloader", ignoreCase = true) ||
+                    it.pattern.equals("dexclassloader", ignoreCase = true) ||
+                    it.pattern.equals("stratum+tcp://", ignoreCase = true) ||
+                    it.pattern.equals("setcomponentenabledsetting", ignoreCase = true) ||
+                    it.pattern.equals("/system/xbin/su", ignoreCase = true)
+            }
+
         try {
-            java.util.zip.ZipFile(apkPath).use { zip ->
+            ZipFile(apkPath).use { zip ->
                 val entries = zip.entries()
                 var checked = 0
-                while (entries.hasMoreElements() && checked < 600) {
-                    val name = entries.nextElement().name.lowercase()
+                var dexInspectedCount = 0
+                while (entries.hasMoreElements() && checked < 1000) {
+                    currentCoroutineContext().ensureActive()
+                    val entry = entries.nextElement()
+                    val name = entry.name.lowercase()
                     checked++
+                    if (name.startsWith("lib/") && name.endsWith(".so")) {
+                        nativeLibs++
+                    }
                     if (name.startsWith("assets/") || name.startsWith("res/raw/")) {
                         if (name.endsWith(".apk") || name.endsWith(".dex") ||
                             name.endsWith(".sh") || name.endsWith(".exe") ||
                             name.endsWith(".jar")
                         ) {
-                            found.add(name.substringAfterLast("/"))
+                            foundDroppers.add(name.substringAfterLast("/"))
+                        }
+                    }
+                    if (inspectDex && dexInspectedCount < 2 &&
+                        name.startsWith("classes") && name.endsWith(".dex")
+                    ) {
+                        dexInspectedCount++
+                        val text = zip.getInputStream(entry).use { ins ->
+                            val out = ByteArrayOutputStream(64 * 1024)
+                            val buf = ByteArray(8 * 1024)
+                            var total = 0
+                            while (total < MAX_DEX_BYTES) {
+                                val n = ins.read(buf, 0, minOf(buf.size, MAX_DEX_BYTES - total))
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                total += n
+                            }
+                            String(out.toByteArray(), Charsets.ISO_8859_1).lowercase()
+                        }
+                        dexRules.forEach { rule ->
+                            if (text.contains(rule.pattern.lowercase()) && seenRuleIds.add(rule.id)) {
+                                val pts = if (rule.severity == RiskLevel.CRITICAL) 26 else 14
+                                dexFindings.add(
+                                    RiskFinding(
+                                        titleAr = rule.titleAr,
+                                        titleEn = rule.titleEn,
+                                        detailAr = "${rule.detailAr} (داخل $name)",
+                                        detailEn = "${rule.detailEn} ($name)",
+                                        severity = rule.severity,
+                                        points = pts,
+                                        ruleId = rule.id,
+                                        categoryId = rule.category.id,
+                                        confidence = if (rule.severity == RiskLevel.CRITICAL) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
+                                        remediationAr = rule.remediationAr,
+                                    )
+                                )
+                            }
                         }
                     }
                 }
+                if (entries.hasMoreElements()) {
+                    completed = false
+                }
             }
         } catch (_: Exception) {
+            completed = false
         }
-        return found.distinct()
+        return ApkStructureAudit(
+            embeddedDroppers = foundDroppers.distinct(),
+            dexIndicators = dexFindings,
+            nativeLibCount = nativeLibs,
+            completed = completed,
+        )
     }
 
-    /** Computes overall 0..100 device protection score from audited apps & posture. */
+    /**
+     * Computes honest 0..100 device posture/protection indicator.
+     * Never returns 90+ when un-scanned, empty, partial, or rules outdated.
+     */
     fun calculateOverallScore(
         apps: List<AppAuditResult>,
         quarantinedKeys: Set<String>,
         postureWarnings: Int,
         postureCritical: Int,
+        lastScanMillis: Long = System.currentTimeMillis(),
+        wasPartialScan: Boolean = false,
+        rulesOutdated: Boolean = false,
     ): Int {
+        if (lastScanMillis <= 0L || apps.isEmpty()) {
+            val baseUnscanned = 70 - (postureCritical * 12) - (postureWarnings * 5)
+            return baseUnscanned.coerceIn(15, 72)
+        }
         val activeApps = apps.filterNot { quarantinedKeys.contains(it.packageName) }
         val criticalApps = activeApps.count { it.riskLevel == RiskLevel.CRITICAL }
         val warningApps = activeApps.count { it.riskLevel == RiskLevel.WARNING }
+        val rulesPenalty = if (rulesOutdated) 8 else 0
         val penalty = (criticalApps * 18) + (warningApps * 5) +
-            (postureCritical * 14) + (postureWarnings * 6)
-        return (100 - penalty).coerceIn(15, 100)
+            (postureCritical * 14) + (postureWarnings * 6) + rulesPenalty
+        val raw = (100 - penalty).coerceIn(15, 100)
+        return when {
+            wasPartialScan && rulesOutdated -> minOf(raw, 84)
+            wasPartialScan -> minOf(raw, 88)
+            rulesOutdated -> minOf(raw, 89)
+            else -> raw
+        }
+    }
+
+    companion object {
+        private const val MAX_APK_HASH_BYTES = 150L * 1024L * 1024L
+        private const val MAX_DEX_BYTES = 1536 * 1024
     }
 }

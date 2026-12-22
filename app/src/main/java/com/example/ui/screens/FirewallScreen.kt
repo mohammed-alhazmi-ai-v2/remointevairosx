@@ -65,6 +65,7 @@ import com.example.R
 import com.example.data.local.FirewallEventEntity
 import com.example.data.local.SecuritySettings
 import com.example.security.firewall.FirewallLiveState
+import com.example.security.firewall.FirewallStateBus
 import com.example.security.firewall.SecurityFirewallVpnService
 import com.example.security.model.FirewallAppItem
 import com.example.security.model.RiskLevel
@@ -205,16 +206,17 @@ fun FirewallScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
                                         )
+                                        val errorText = FirewallStateBus.describeError(liveState.lastErrorCode, s.isArabic)
                                         Text(
                                             text = when {
-                                                liveState.lastErrorCode != null -> if (s.isArabic) "تعذر تشغيل VPN: ${liveState.lastErrorCode}" else "VPN failed: ${liveState.lastErrorCode}"
+                                                errorText != null -> errorText
                                                 liveState.isRunning && liveState.isLockdownActive -> if (s.isArabic) "نشط: يسقط حركة التطبيقات عدا تطبيق الحماية" else "Active: discarding app traffic except this app"
                                                 liveState.isRunning && blockedCount > 0 -> if (s.isArabic) "نشط: يحجب اتصالات التطبيقات المحددة فقط" else "Active: blocking selected apps only"
                                                 liveState.isRunning -> if (s.isArabic) "النفق نشط؛ لا توجد تطبيقات محظورة حاليًا" else "Tunnel active; no apps are blocked"
                                                 else -> if (s.isArabic) "متوقف — ابدأ الخدمة ووافق على إذن VPN" else "Stopped — start and approve VPN permission"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.85f),
+                                            color = if (errorText != null) Color(0xFFFFB4AB) else Color.White.copy(alpha = 0.85f),
                                         )
                                     }
                                 }
@@ -233,22 +235,53 @@ fun FirewallScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MetricPillBox(
-                                    label = "تطبيقات محظورة",
+                                    label = if (s.isArabic) "تطبيقات محظورة" else "Blocked Apps",
                                     value = "$blockedCount",
                                     valueColor = if (blockedCount > 0) statusColorFor(RiskLevel.WARNING) else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricPillBox(
-                                    label = "حزم محجوبة",
+                                    label = if (s.isArabic) "حزم محجوبة" else "Dropped Packets",
                                     value = "$totalPackets",
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricPillBox(
-                                    label = "بيانات موقوفة",
+                                    label = if (s.isArabic) "بيانات موقوفة" else "Blocked Data",
                                     value = formatBytesArabic(totalBytes),
                                     modifier = Modifier.weight(1f),
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            val vpnErrorDesc = FirewallStateBus.describeError(liveState.lastErrorCode, s.isArabic)
+            if (vpnErrorDesc != null) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("firewall_error_banner"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (s.isArabic) "سبب تعذر تشغيل جدار الحماية" else "Firewall Activation Issue",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                text = vpnErrorDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
                         }
                     }
                 }

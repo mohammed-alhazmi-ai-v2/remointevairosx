@@ -96,12 +96,13 @@ fun HomeScreen(
     val overallLevel = when {
         !settings.masterProtectionEnabled -> RiskLevel.CRITICAL
         criticalCount > 0 || securityScore < 60 -> RiskLevel.CRITICAL
-        warningCount > 0 || postureIssues > 0 || securityScore < 85 -> RiskLevel.WARNING
+        settings.lastScanMillis <= 0L || warningCount > 0 || postureIssues > 0 || securityScore < 85 -> RiskLevel.WARNING
         else -> RiskLevel.SAFE
     }
 
     val heroTitle = when {
         !settings.masterProtectionEnabled -> s.pausedTitle
+        settings.lastScanMillis <= 0L -> if (s.isArabic) "لم يكتمل الفحص الشامل بعد" else "Initial Scan Recommended"
         overallLevel == RiskLevel.SAFE -> s.protectedTitle
         overallLevel == RiskLevel.WARNING -> s.warningTitle
         else -> s.criticalTitle
@@ -109,7 +110,8 @@ fun HomeScreen(
     val heroSubtitle = when {
         !settings.masterProtectionEnabled -> if (s.isArabic) "اضغط على الإعدادات لإعادة تفعيل الحماية الفورية" else "Open Settings to re-enable protection"
         scanProgress.isScanning -> if (s.isArabic) "جارٍ فحص: ${scanProgress.currentTargetName}" else "Scanning: ${scanProgress.currentTargetName}"
-        flaggedApps.isEmpty() -> if (s.isArabic) "آخر فحص: ${formatArabicDateTime(settings.lastScanMillis)}" else "Last scan: ${formatArabicDateTime(settings.lastScanMillis)}"
+        settings.lastScanMillis <= 0L -> if (s.isArabic) "شغّل فحصاً أولياً للتحقق من التطبيقات والإعدادات محلياً" else "Run an initial scan to inspect apps and device posture locally"
+        flaggedApps.isEmpty() -> if (s.isArabic) "آخر فحص محلي: ${formatArabicDateTime(settings.lastScanMillis)}" else "Last local scan: ${formatArabicDateTime(settings.lastScanMillis)}"
         else -> if (s.isArabic) "تم رصد $criticalCount خطورة عالية و$warningCount تطبيق للمراجعة" else "$criticalCount critical and $warningCount review alerts"
     }
 
@@ -240,10 +242,10 @@ fun HomeScreen(
                                     )
                                     Text(
                                         text = when {
-                                            isOnline && s.isArabic -> "متصل بالإنترنت • الحماية المحلية والسحابية نشطة"
-                                            isOnline -> "Online • Local & cloud protection active"
-                                            s.isArabic -> "بدون إنترنت • جميع ميزات الحماية تعمل محلياً"
-                                            else -> "Offline • All local protection features active"
+                                            isOnline && s.isArabic -> "متصل • الحماية محلية والمزامنة/تحديث القواعد اختياري"
+                                            isOnline -> "Online • Offline-first local protection & optional sync"
+                                            s.isArabic -> "بدون إنترنت • الفحص والحماية يعملان محلياً"
+                                            else -> "Offline • All local scan & protection features active"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.92f),

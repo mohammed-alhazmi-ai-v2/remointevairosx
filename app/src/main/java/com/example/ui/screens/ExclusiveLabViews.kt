@@ -338,14 +338,19 @@ fun CanaryTrapView(
                     )
                     RiskBadge(level = level, customLabel = report.overallStatus.labelAr)
                     Text(
-                        text = "تقنية متقدمة مستوحاة من أنظمة EDR الاحترافية",
+                        text = "مراقبة ملفات طُعم محلية (نطاق محدد)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = report.breachReasonAr
-                            ?: "يزرع ريمو 3 ملفات طُعم غير ضارة ببصمات SHA-256 داخل منطقة محمية؛ وأي تعديل أو تشفير أو حذف لها يُطلق إنذار فدية فوري.",
+                            ?: "يزرع ريمو 3 ملفات طُعم غير ضارة ببصمات SHA-256 داخل منطقة التطبيق أو مجلد SAF مختار؛ وأي تعديل لها يُسجّل تنبيهاً.",
                         style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = report.scopeLimitationAr,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (report.lastCheckedMillis > 0L) {
                         Text(

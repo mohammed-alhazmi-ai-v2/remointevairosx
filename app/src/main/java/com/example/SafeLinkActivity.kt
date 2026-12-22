@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.security.engine.UrlPhishingAnalyzer
 import com.example.security.model.RiskLevel
+import com.example.security.model.ScanConfidence
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.statusColorFor
 import com.example.ui.components.statusContainerFor
@@ -53,8 +54,8 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * Web Browsing Protection Shield Activity.
- * Intercepts shared/opened http(s) links from other apps, inspects them locally
- * before opening a browser, and warns/blocks phishing or malicious download links.
+ * Intercepts shared/opened http(s) links from other apps, inspects them locally + via Cloudflare 1.1.1.2 DoH,
+ * and shows an honest verdict before opening an external browser.
  */
 class SafeLinkActivity : ComponentActivity() {
 
@@ -88,10 +89,10 @@ class SafeLinkActivity : ComponentActivity() {
                         result = UrlPhishingAnalyzer.analyzeLive(rawUrl)
                     }
                 }
-                val effectiveLevel = if (isApkDownload && result.riskLevel == RiskLevel.SAFE) {
-                    RiskLevel.WARNING
-                } else {
-                    result.riskLevel
+                val effectiveLevel = when {
+                    isApkDownload && result.riskLevel == RiskLevel.SAFE -> RiskLevel.WARNING
+                    result.confidence == ScanConfidence.NOT_FULLY_SCANNED && result.riskLevel == RiskLevel.SAFE -> RiskLevel.WARNING
+                    else -> result.riskLevel
                 }
                 val accent = statusColorFor(effectiveLevel)
                 val icon = when (effectiveLevel) {
@@ -136,7 +137,10 @@ class SafeLinkActivity : ComponentActivity() {
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                RiskBadge(level = effectiveLevel)
+                                RiskBadge(
+                                    level = effectiveLevel,
+                                    customLabel = result.confidence.labelAr,
+                                )
                                 Text(
                                     text = result.verdictAr,
                                     style = MaterialTheme.typography.titleMedium,
@@ -162,6 +166,13 @@ class SafeLinkActivity : ComponentActivity() {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 3,
                                         )
+                                        if (!result.dnsSecurityVerdictAr.isNullOrBlank()) {
+                                            Text(
+                                                text = result.dnsSecurityVerdictAr!!,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                         if (isApkDownload) {
                                             Text(
                                                 text = "تنبيه: هذا الرابط يحمّل ملف APK خارجي مباشرة.",
@@ -210,7 +221,7 @@ class SafeLinkActivity : ComponentActivity() {
                                     ) {
                                         Icon(Icons.Rounded.Block, null, Modifier.size(18.dp))
                                         Spacer(Modifier.size(6.dp))
-                                        Text(if (effectiveLevel == RiskLevel.SAFE) "إغلاق" else "حظر والعودة")
+                                        Text(if (effectiveLevel == RiskLevel.SAFE && result.verificationComplete) "إغلاق" else "حظر والعودة")
                                     }
                                     if (rawUrl.isNotBlank()) {
                                         OutlinedButton(
@@ -220,7 +231,7 @@ class SafeLinkActivity : ComponentActivity() {
                                         ) {
                                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp))
                                             Spacer(Modifier.size(6.dp))
-                                            Text(if (effectiveLevel == RiskLevel.SAFE) "فتح الرابط" else "فتح على مسؤوليتي")
+                                            Text(if (effectiveLevel == RiskLevel.SAFE && result.verificationComplete) "متابعة" else "فتح على مسؤوليتي")
                                         }
                                     }
                                 }

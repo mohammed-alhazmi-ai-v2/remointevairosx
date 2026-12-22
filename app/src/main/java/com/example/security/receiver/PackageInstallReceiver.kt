@@ -75,6 +75,12 @@ class PackageInstallReceiver : BroadcastReceiver() {
                     includeIcons = false,
                 )
 
+                val behavioralMonitor = com.example.security.behavior.BehavioralMonitor(app.repository)
+                if (result.findings.size >= 3 && result.riskLevel == RiskLevel.CRITICAL) {
+                    val existing = app.repository.behavioralEventsFlow.first()
+                    behavioralMonitor.recordMultiIndicatorSpikes(listOf(result), existing)
+                }
+
                 app.repository.insertScanRecord(
                     ScanRecordEntity(
                         scanType = "INSTALL",
@@ -83,7 +89,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
                         highRiskCount = if (result.riskLevel == RiskLevel.CRITICAL) 1 else 0,
                         warningCount = if (result.riskLevel == RiskLevel.WARNING) 1 else 0,
                         durationMillis = 0L,
-                        summary = "فحص تلقائي عند التثبيت: ${result.appName} — ${result.riskLevel.labelAr}",
+                        summary = "فحص تلقائي عند التثبيت: ${result.appName} — ${result.confidence.labelAr}",
                     )
                 )
 

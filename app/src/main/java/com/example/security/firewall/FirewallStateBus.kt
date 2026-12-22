@@ -42,4 +42,36 @@ object FirewallStateBus {
             sessionBlockedBytes = _state.value.sessionBlockedBytes + bytes,
         )
     }
+
+    fun describeError(errorCode: String?, isArabic: Boolean): String? {
+        if (errorCode.isNullOrBlank()) return null
+        return when (errorCode) {
+            "VPN_PERMISSION_REQUIRED" -> if (isArabic) {
+                "يلزم منح إذن VPN من نافذة نظام Android قبل تفعيل نفق الحظر."
+            } else {
+                "Android VPN permission must be granted before activating the local sinkhole."
+            }
+            "TUNNEL_ESTABLISH_FAILED" -> if (isArabic) {
+                "تعذر إنشاء واجهة VPN المحلية (قد يكون هناك تطبيق VPN آخر نشط على الجهاز)."
+            } else {
+                "Failed to establish the local VPN interface (another VPN may already be active)."
+            }
+            "TUNNEL_IO_FAILED" -> if (isArabic) {
+                "انقطع الاتصال الداخلي لنفق VPN أو تم إغلاق الواجهة من النظام."
+            } else {
+                "The local VPN tunnel interface was closed or encountered an I/O error."
+            }
+            "FOREGROUND_START_FAILED" -> if (isArabic) {
+                "تعذر ترقية خدمة الجدار إلى خدمة أمامية (راجع قيود البطارية/الإشعارات)."
+            } else {
+                "Could not start the firewall foreground service; check battery or notification restrictions."
+            }
+            "CONFIGURATION_FAILED" -> if (isArabic) {
+                "تعذر تحميل قواعد التطبيقات وتطبيق إعدادات النفق المحلي."
+            } else {
+                "Failed to configure per-app firewall routing rules."
+            }
+            else -> if (isArabic) "خطأ في الجدار المحلي ($errorCode)" else "Firewall error ($errorCode)"
+        }
+    }
 }
