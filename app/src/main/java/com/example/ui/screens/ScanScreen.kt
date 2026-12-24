@@ -123,6 +123,7 @@ fun ScanScreen(
     onFileSelected: (Uri) -> Unit,
     onMediaBatchSelected: (List<Uri>) -> Unit,
     onFolderSelected: (Uri) -> Unit,
+    onScanAuthorizedStorage: () -> Unit = {},
     onRescanSavedFolder: (Uri) -> Unit,
     onRemoveSavedFolder: (String) -> Unit,
     onRunEicarTest: () -> Unit,
@@ -338,17 +339,17 @@ fun ScanScreen(
                                         Text(s.pickFolder, maxLines = 1)
                                     }
                                     OutlinedButton(
-                                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                        onClick = onScanAuthorizedStorage,
                                         enabled = manualFileScanEnabled,
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
-                                            .testTag("pick_file_button"),
+                                            .testTag("scan_authorized_storage_button"),
                                         shape = RoundedCornerShape(14.dp),
                                     ) {
-                                        Icon(Icons.Rounded.FileOpen, null, Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Radar, null, Modifier.size(18.dp))
                                         Spacer(Modifier.size(6.dp))
-                                        Text(s.pickFile, maxLines = 1)
+                                        Text(if (s.isArabic) "فحص كل التخزين" else "Scan all storage", maxLines = 1)
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))

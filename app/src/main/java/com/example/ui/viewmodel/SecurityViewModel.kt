@@ -693,6 +693,29 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Scans every folder previously authorized through Android's system picker.
+     * No file upload or per-file selection is required; Android still requires
+     * a one-time folder grant before an app can read user storage.
+     */
+    fun scanAllAuthorizedStorage() {
+        viewModelScope.launch {
+            val prefs = repository.settingsFlow.first()
+            if (!prefs.manualFileScanEnabled) {
+                _statusMessage.value = "ميزة فحص التخزين متوقفة حالياً — قم بتفعيلها أولاً."
+                return@launch
+            }
+            val savedUris = prefs.savedStorageUris.toList()
+            if (savedUris.isEmpty()) {
+                _statusMessage.value = "للفحص الكامل، امنح التطبيق صلاحية مجلد الذاكرة مرة واحدة عبر زر (اختيار مجلد). بعدها سيُفحص تلقائياً دون رفع ملفات فردية."
+                return@launch
+            }
+            savedUris.forEach { uriString ->
+                scanFolderTreeUri(Uri.parse(uriString), persistPermission = false)
+            }
+        }
+    }
+
     fun scanMediaUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {

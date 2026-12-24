@@ -544,6 +544,7 @@ private fun SecurityShieldRoot(
                         onFileSelected = { viewModel.scanFileUri(it) },
                         onMediaBatchSelected = { viewModel.scanMediaUris(it) },
                         onFolderSelected = { viewModel.scanFolderTreeUri(it, persistPermission = true) },
+                        onScanAuthorizedStorage = { viewModel.scanAllAuthorizedStorage() },
                         onRescanSavedFolder = { viewModel.scanFolderTreeUri(it, persistPermission = false) },
                         onRemoveSavedFolder = { viewModel.removeSavedStorageUri(it) },
                         onRunEicarTest = { viewModel.runEicarSelfTest() },
