@@ -52,6 +52,7 @@ import com.example.security.model.RiskLevel
 import com.example.security.rules.BundleVerificationStatus
 import com.example.security.rules.RuleBundleStatus
 import com.example.security.rules.RuleCategory
+import com.example.security.rules.SignedRuleRepository
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.formatArabicDateTime
 import com.example.ui.components.formatBytesArabic
@@ -74,7 +75,7 @@ fun RuleBundleManagementCard(
     var showCategories by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showHttpsDialog by remember { mutableStateOf(false) }
-    var httpsFeedUrl by remember { mutableStateOf("https://") }
+    var httpsFeedUrl by remember { mutableStateOf(SignedRuleRepository.DEFAULT_RULE_FEED_URL) }
 
     val jsonPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),

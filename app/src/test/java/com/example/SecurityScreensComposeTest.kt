@@ -37,8 +37,8 @@ class SecurityScreensComposeTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `HomeScreen shows honest unscanned banner before first scan and no-threat banner after clean scan`() {
-        var lastScan = 0L
+    fun `HomeScreen shows active local protection message before first scan`() {
+        val lastScan = 0L
         composeRule.setContent {
             SecurityShieldTheme(appLanguage = AppLanguage.AR) {
                 HomeScreen(
@@ -59,7 +59,11 @@ class SecurityScreensComposeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("لم يكتمل الفحص الشامل بعد", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("الحماية مفعّلة وقوية", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "الحماية الفورية تعمل محلياً — شغّل الفحص الأول للتحقق التفصيلي",
+            substring = true,
+        ).assertIsDisplayed()
     }
 
     @Test

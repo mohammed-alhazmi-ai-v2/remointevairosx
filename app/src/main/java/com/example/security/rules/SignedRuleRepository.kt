@@ -194,6 +194,8 @@ class SignedRuleRepository(
                 connectTimeout = 5000
                 readTimeout = 7000
                 requestMethod = "GET"
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "RemoAntivirus-RuleUpdater/1.0")
             } ?: return@withContext RuleUpdateOutcome.NetworkError("اتصال HTTPS غير مدعوم لهذا الرابط.")
