@@ -95,14 +95,14 @@ fun HomeScreen(
 
     val overallLevel = when {
         !settings.masterProtectionEnabled -> RiskLevel.CRITICAL
-        criticalCount > 0 || securityScore < 60 -> RiskLevel.CRITICAL
-        settings.lastScanMillis <= 0L || warningCount > 0 || postureIssues > 0 || securityScore < 85 -> RiskLevel.WARNING
+        criticalCount > 0 -> RiskLevel.CRITICAL
+        warningCount > 0 || postureIssues > 0 -> RiskLevel.WARNING
         else -> RiskLevel.SAFE
     }
 
     val heroTitle = when {
         !settings.masterProtectionEnabled -> s.pausedTitle
-        settings.lastScanMillis <= 0L -> if (s.isArabic) "لم يكتمل الفحص الشامل بعد" else "Initial Scan Recommended"
+        settings.lastScanMillis <= 0L && overallLevel == RiskLevel.SAFE -> if (s.isArabic) "الحماية مفعّلة وقوية" else "Protection is Active"
         overallLevel == RiskLevel.SAFE -> s.protectedTitle
         overallLevel == RiskLevel.WARNING -> s.warningTitle
         else -> s.criticalTitle
@@ -110,7 +110,7 @@ fun HomeScreen(
     val heroSubtitle = when {
         !settings.masterProtectionEnabled -> if (s.isArabic) "اضغط على الإعدادات لإعادة تفعيل الحماية الفورية" else "Open Settings to re-enable protection"
         scanProgress.isScanning -> if (s.isArabic) "جارٍ فحص: ${scanProgress.currentTargetName}" else "Scanning: ${scanProgress.currentTargetName}"
-        settings.lastScanMillis <= 0L -> if (s.isArabic) "شغّل فحصاً أولياً للتحقق من التطبيقات والإعدادات محلياً" else "Run an initial scan to inspect apps and device posture locally"
+        settings.lastScanMillis <= 0L -> if (s.isArabic) "الحماية الفورية تعمل محلياً — شغّل الفحص الأول للتحقق التفصيلي" else "Real-time protection is active locally — run the first scan for details"
         flaggedApps.isEmpty() -> if (s.isArabic) "آخر فحص محلي: ${formatArabicDateTime(settings.lastScanMillis)}" else "Last local scan: ${formatArabicDateTime(settings.lastScanMillis)}"
         else -> if (s.isArabic) "تم رصد $criticalCount خطورة عالية و$warningCount تطبيق للمراجعة" else "$criticalCount critical and $warningCount review alerts"
     }

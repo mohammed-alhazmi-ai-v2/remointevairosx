@@ -95,7 +95,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
 
                 if (settings.notificationsEnabled) {
                     when (result.riskLevel) {
-                        RiskLevel.CRITICAL, RiskLevel.WARNING -> {
+                        RiskLevel.CRITICAL -> {
                             ThreatAlertNotifier.notifyAppInstallThreat(
                                 context = context,
                                 packageName = packageName,
@@ -104,13 +104,7 @@ class PackageInstallReceiver : BroadcastReceiver() {
                                 topReason = result.findings.firstOrNull()?.titleAr,
                             )
                         }
-                        RiskLevel.SAFE -> {
-                            ThreatAlertNotifier.notifyAppInstallSafe(
-                                context = context,
-                                packageName = packageName,
-                                appName = result.appName,
-                            )
-                        }
+                        RiskLevel.WARNING, RiskLevel.SAFE -> Unit
                     }
                 }
             } catch (_: Exception) {

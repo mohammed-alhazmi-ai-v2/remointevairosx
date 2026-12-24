@@ -72,11 +72,12 @@ object ThreatAlertNotifier {
         val body = topReason
             ?: "تم رصد صلاحيات مرتفعة أو مؤشرات برمجيات خبيثة — يُنصح بإلغاء تثبيت التطبيق فوراً."
 
+        val notificationId = 5000 + (packageName.hashCode() and 0x7FFF)
         val notif = buildLockScreenThreatNotification(
             context = context,
             title = title,
             body = body,
-            requestCode = packageName.hashCode(),
+            requestCode = notificationId,
             openStorageScan = false,
             urgent = riskLevel == RiskLevel.CRITICAL,
         )
@@ -89,52 +90,13 @@ object ThreatAlertNotifier {
 
         postSafely(
             context = context,
-            id = (System.currentTimeMillis() % 100000).toInt() + 5000,
-            notification = notif,
-        )
-    }
-
-    fun notifyAppInstallSafe(
-        context: Context,
-        packageName: String,
-        appName: String,
-    ) {
-        if (!isPermissionGranted(context)) return
-
-        val openPending = buildOpenScanPendingIntent(context, packageName.hashCode(), openStorageScan = false)
-        val notif = NotificationCompat.Builder(context, SecurityShieldApp.CHANNEL_REALTIME)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("لم يُرصد تهديد بالتطبيق: $appName")
-            .setContentText("لم تُرصد مؤشرات خبيثة في $appName وفق القواعد المحلية المتاحة.")
-            .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openPending)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-
-        postSafely(
-            context = context,
-            id = (System.currentTimeMillis() % 100000).toInt() + 5500,
+            id = notificationId,
             notification = notif,
         )
     }
 
     fun notifyAutoScanClean(context: Context, totalScanned: Int) {
-        if (!isPermissionGranted(context)) return
-
-        val body = context.getString(R.string.autoscan_notif_clean_body, totalScanned)
-        val notif = NotificationCompat.Builder(context, SecurityShieldApp.CHANNEL_AUTOSCAN)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(context.getString(R.string.autoscan_notif_clean_title))
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setContentIntent(buildOpenScanPendingIntent(context, 9101, openStorageScan = false))
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-
-        postSafely(context, ID_AUTOSCAN_CLEAN, notif)
+        // Clean periodic scans are intentionally silent. Only confirmed threats interrupt users.
     }
 
     fun notifyAutoScanThreats(
@@ -145,8 +107,8 @@ object ThreatAlertNotifier {
         topThreatName: String?,
     ) {
         if (!isPermissionGranted(context)) return
-
-        val totalFlagged = criticalCount + warningCount
+        if (criticalCount <= 0) return
+        val totalFlagged = criticalCount
         val title = if (criticalCount > 0) {
             "تحذير أمني خطير: اكتشاف $criticalCount تهديد!"
         } else {
@@ -181,7 +143,7 @@ object ThreatAlertNotifier {
     ) {
         if (!isPermissionGranted(context)) return
         val totalFlagged = criticalCount + warningCount
-        if (totalFlagged == 0) return
+        if (criticalCount <= 0) return
 
         val title = if (criticalCount > 0) {
             "تم اكتشاف $criticalCount فيروس / تهديد خطير!"
@@ -217,7 +179,7 @@ object ThreatAlertNotifier {
         flaggedCount: Int = 1,
     ) {
         if (!isPermissionGranted(context)) return
-        if (riskLevel == RiskLevel.SAFE) return
+        if (riskLevel != RiskLevel.CRITICAL) return
 
         val title = when {
             isFolder && riskLevel == RiskLevel.CRITICAL ->
@@ -236,18 +198,19 @@ object ThreatAlertNotifier {
             "$reason • افتح ريمو انتيفيروس لحذف «$targetName» نهائياً أو وضعه في الحجر الصحي."
         }
 
+        val notificationId = ID_FILE_THREAT_BASE + (targetName.hashCode() and 0x1FF)
         val notif = buildLockScreenThreatNotification(
             context = context,
             title = title,
             body = body,
-            requestCode = (targetName.hashCode() and 0x7FFF) + ID_FILE_THREAT_BASE,
+            requestCode = notificationId,
             openStorageScan = true,
             urgent = riskLevel == RiskLevel.CRITICAL,
         ).build()
 
         postSafely(
             context = context,
-            id = ID_FILE_THREAT_BASE + (System.currentTimeMillis() % 500).toInt(),
+            id = notificationId,
             notification = notif,
         )
     }
@@ -298,11 +261,16 @@ object ThreatAlertNotifier {
             .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_ERROR)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .addAction(
                 android.R.drawable.ic_menu_view,
                 "فتح الفحص والإزالة",
                 openPending,
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "تجاهل",
+                buildDismissPendingIntent(context, requestCode),
             )
     }
 

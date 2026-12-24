@@ -129,7 +129,10 @@ class SecurityFirewallVpnService : VpnService() {
             }
             else -> return START_NOT_STICKY
         }
-        return START_STICKY
+        // Persistent restoration is handled explicitly by BootCompletedReceiver and the
+        // user-controlled persistent-firewall setting; do not let Android recreate a VPN
+        // foreground service after an unrelated process kill.
+        return START_NOT_STICKY
     }
 
     private fun promoteToForeground(): Boolean = try {

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.BatteryManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -46,6 +47,16 @@ class StorageMountReceiver : BroadcastReceiver() {
                     ) == PackageManager.PERMISSION_GRANTED
                     if (!granted) return@launch
                 }
+
+                val charging = context.registerReceiver(
+                    null,
+                    android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                )?.let { battery ->
+                    val status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                } ?: false
+                if (settings.scanOnlyWhileCharging && !charging) return@launch
 
                 var autoScannedFiles = 0
                 var autoThreats = 0

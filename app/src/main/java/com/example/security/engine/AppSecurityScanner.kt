@@ -478,10 +478,18 @@ class AppSecurityScanner(private val context: Context) {
         }
 
         val cappedScore = score.coerceIn(0, 100)
+        // A permission, old target SDK, debug build, cleartext or exported component is
+        // review evidence only. Keep it out of the user-facing warning bucket unless the
+        // scan also shows an explicit collection pattern (SMS/notifications/audio + network).
+        val privacyCollectionSignal = !isSystem && !isSelf && (
+            (hasSms && hasInternet) ||
+                (hasNotifListener && hasInternet) ||
+                (hasAudio && (hasLocation || hasCallLog) && hasInternet)
+            )
         val riskLevel = when {
             hasExactSignatureMatch -> RiskLevel.CRITICAL
             strongMalwareIndicators >= 2 && cappedScore >= 55 -> RiskLevel.CRITICAL
-            cappedScore >= 22 -> RiskLevel.WARNING
+            privacyCollectionSignal && cappedScore >= 22 -> RiskLevel.WARNING
             else -> RiskLevel.SAFE
         }
 
