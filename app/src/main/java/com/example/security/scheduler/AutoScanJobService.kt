@@ -41,8 +41,9 @@ class AutoScanJobService : JobService() {
                 val scanner = AppSecurityScanner(applicationContext)
                 val packages = scanner.listLaunchablePackages()
                 val results = packages.map { pkg ->
-                    val isSystem = (pkg.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
-                    scanner.inspectPackage(pkg, computeApkHash = !isSystem, includeIcons = false)
+                    // Automatic scans stay lightweight. Full APK hashing/DEX inspection is
+                    // reserved for an explicit user scan to avoid excessive CPU and I/O.
+                    scanner.inspectPackage(pkg, computeApkHash = false, includeIcons = false)
                 }
                 val posture = DevicePostureAuditor(applicationContext).runAudit()
                 val quarantined = app.repository.quarantinedItemsFlow.first()
