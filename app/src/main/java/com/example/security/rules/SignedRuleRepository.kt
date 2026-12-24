@@ -221,6 +221,14 @@ class SignedRuleRepository(
         }
     }
 
+    /**
+     * Refreshes the signed rules from the project's public release feed.
+     * The feed is only a transport source; the pinned ECDSA key, checksum,
+     * schema and anti-downgrade checks remain mandatory in applyIncomingBundleJson.
+     */
+    suspend fun refreshDefaultSignedBundle(): RuleUpdateOutcome =
+        downloadAndApplySignedBundle(DEFAULT_RULE_FEED_URL, requireSignature = true)
+
     @Synchronized
     fun applyIncomingBundleJson(
         rawJson: String,
@@ -428,13 +436,15 @@ class SignedRuleRepository(
     companion object {
         private const val MAX_BUNDLE_BYTES = 2 * 1024 * 1024
         const val OUTDATED_THRESHOLD_MILLIS = 14L * 24L * 60L * 60L * 1000L
+        const val DEFAULT_RULE_FEED_URL =
+            "https://raw.githubusercontent.com/mohammed-alhazmi-ai-v2/remointevairosx/main/app/src/main/assets/rules_bundle.json"
 
         /**
          * Pinned ECDSA P-256 public key (SPKI X.509 DER Base64) used to verify externally distributed
          * signed rule bundles. The corresponding private key is never bundled in this repository.
          */
         const val PINNED_RULE_PUBLIC_KEY_SPKI_BASE64 =
-            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWuWy2Bbq/DmssmOmYMd57+5u3ZUZrwJymVnzkbjWzg9ai7JGGljVWJxBUlMJLV9cTpCIwuw4MotlqAW88doDUQ=="
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7MwTGWiYvWvU4OCNIBcLLkIKALlTGci4QPQclrZV/PAtxsLnjqyMvO0fX5jkMWZXRPVy4SCPAjhtUR2aY1tL/A=="
 
         fun defaultPinnedPublicKey(): PublicKey? = runCatching {
             val bytes = Base64.decode(PINNED_RULE_PUBLIC_KEY_SPKI_BASE64, Base64.DEFAULT)

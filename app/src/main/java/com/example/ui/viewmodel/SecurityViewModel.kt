@@ -1,6 +1,8 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.content.Intent
 import android.net.VpnService
 import android.net.Uri
@@ -361,8 +363,21 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         refreshDeviceAudit()
         refreshStorageVolumes()
         checkCanaryTraps(silent = true)
+        refreshRulesQuietly()
         syncAutoScanScheduleOnLaunch()
         preloadInstalledAppsQuietly()
+    }
+
+    private fun refreshRulesQuietly() {
+        viewModelScope.launch {
+            val connectivity = app.getSystemService(ConnectivityManager::class.java)
+            val network = connectivity?.activeNetwork
+            val capabilities = connectivity?.getNetworkCapabilities(network)
+            val hasInternet = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            if (hasInternet) {
+                runCatching { ruleRepository.refreshDefaultSignedBundle() }
+            }
+        }
     }
 
     private fun syncAutoScanScheduleOnLaunch() {

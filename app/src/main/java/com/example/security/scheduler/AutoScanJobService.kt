@@ -2,6 +2,8 @@ package com.example.security.scheduler
 
 import android.app.job.JobParameters
 import android.app.job.JobService
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.SecurityShieldApp
 import com.example.data.local.ScanRecordEntity
 import com.example.security.engine.AppSecurityScanner
@@ -29,6 +31,12 @@ class AutoScanJobService : JobService() {
                 val settings = app.repository.settingsFlow.first()
                 if (!settings.masterProtectionEnabled || !settings.autoScanEnabled) {
                     return@launch
+                }
+                val connectivity = getSystemService(ConnectivityManager::class.java)
+                val network = connectivity?.activeNetwork
+                val capabilities = connectivity?.getNetworkCapabilities(network)
+                if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) {
+                    runCatching { app.ruleRepository.refreshDefaultSignedBundle() }
                 }
                 val scanner = AppSecurityScanner(applicationContext)
                 val packages = scanner.listLaunchablePackages()
