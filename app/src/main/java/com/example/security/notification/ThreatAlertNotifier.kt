@@ -53,7 +53,7 @@ object ThreatAlertNotifier {
         if (!isPermissionGranted(context)) return
         val openPending = buildOpenScanPendingIntent(context, ID_PROTECTION_STATUS, openStorageScan = false)
         val notification = NotificationCompat.Builder(context, SecurityShieldApp.CHANNEL_PROTECTION_STATUS)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_protection)
             .setContentTitle("ريمو انتيفيروس: الحماية مفعّلة")
             .setContentText("الحماية المحلية تعمل في الخلفية وفق القواعد المحلية.")
             .setContentIntent(openPending)
