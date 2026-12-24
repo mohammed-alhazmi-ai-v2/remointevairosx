@@ -122,6 +122,8 @@ class AppSecurityScanner(private val context: Context) {
         val isOfficialStore = isSystem ||
             isSelf ||
             ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
+        val hasKnownExternalInstaller = installerSource != null &&
+            !ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
 
         val certAudit = inspectSigningCertificate(packageInfo)
         val exportedRisks = countUnprotectedExportedComponents(
@@ -137,10 +139,7 @@ class AppSecurityScanner(private val context: Context) {
         var hasExactSignatureMatch = false
 
         // 1. Sideloaded check (Warning/Risk factor, not conclusive malware by itself)
-        if (!isSystem && !isSelf && installerSource != null &&
-            !ThreatSignatureDatabase.trustedInstallers.contains(installerSource)
-        ) {
-            score += 22
+        if (!isSystem && !isSelf && hasKnownExternalInstaller) {
             findings.add(
                 RiskFinding(
                     titleAr = "مثبت من مصدر خارجي",
@@ -148,7 +147,7 @@ class AppSecurityScanner(private val context: Context) {
                     detailAr = "تم التثبيت عبر ($installerSource) وليس من متجر رسمي معتمد.",
                     detailEn = "Installed via ($installerSource) rather than a known official store.",
                     severity = RiskLevel.WARNING,
-                    points = 22,
+                    points = 0,
                     confidence = ScanConfidence.WARNING,
                     remediationAr = "تحقق من موثوقية مصدر التثبيت وتطابق شهادة التوقيع.",
                 )
@@ -158,9 +157,8 @@ class AppSecurityScanner(private val context: Context) {
         // 2. Debuggable build check
         if (!isSystem && !isSelf && isDebuggable) {
             val cfgRule = configRules["flag_debuggable"]
-            val pts = cfgRule?.points ?: 28
+            val pts = (cfgRule?.points ?: 28).coerceAtMost(10)
             score += pts
-            strongMalwareIndicators++
             findings.add(
                 RiskFinding(
                     titleAr = cfgRule?.titleAr ?: "تطبيق بصيغة تصحيح (Debuggable)",
@@ -178,15 +176,14 @@ class AppSecurityScanner(private val context: Context) {
         // 2b. Debug-signed certificate check
         if (!isSystem && !isSelf && certAudit.isDebugSigned) {
             val cfgRule = configRules["debug_signing_cert"]
-            val pts = cfgRule?.points ?: 34
+            val pts = (cfgRule?.points ?: 34).coerceAtMost(18)
             score += pts
-            strongMalwareIndicators++
             findings.add(
                 RiskFinding(
                     titleAr = cfgRule?.titleAr ?: "موقّع بشهادة مطورين غير رسمية (Debug Key)",
                     titleEn = cfgRule?.titleEn ?: "Signed with Android Debug certificate",
                     detailAr = "التطبيق موقّع بمفتاح اختبار (Android Debug) وهو مؤشر على نسخة تطويرية أو معاد تجميعها.",
-                    severity = RiskLevel.CRITICAL,
+                    severity = RiskLevel.WARNING,
                     points = pts,
                     ruleId = cfgRule?.id,
                     categoryId = cfgRule?.category?.id,
@@ -351,38 +348,38 @@ class AppSecurityScanner(private val context: Context) {
         if (!isSystem && !isSelf) {
             if (hasSms && hasInternet) {
                 score += 24
-                if (!isOfficialStore) strongMalwareIndicators++
+                if (hasKnownExternalInstaller) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "تركيبة صلاحيات تستدعي المراجعة: رسائل نصية + إنترنت",
                         detailAr = "الجمع بين قراءة الرسائل والاتصال بالشبكة يُعد مؤشراً يحتاج لمراجعة غرض التطبيق.",
-                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        severity = RiskLevel.WARNING,
                         points = 24,
-                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
+                        confidence = if (hasKnownExternalInstaller) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
             if (hasAccessibility && hasOverlay) {
                 score += 28
-                if (!isOfficialStore) strongMalwareIndicators++
+                if (hasKnownExternalInstaller) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "تركيبة صلاحيات حساسة: إمكانية الوصول + الظهور فوق التطبيقات",
                         detailAr = "تركيبة قد تُستغل في هجمات النقر أو قراءة الشاشة إذا لم تكن من تطبيق موثوق.",
-                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        severity = RiskLevel.WARNING,
                         points = 28,
-                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
+                        confidence = if (hasKnownExternalInstaller) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
-            if (hasNotifListener && hasInternet && !isOfficialStore) {
+            if (hasNotifListener && hasInternet && hasKnownExternalInstaller) {
                 score += 28
                 strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "خطر اعتراض الإشعارات ورموز التحقق",
                         detailAr = "التطبيق يطلب قراءة الإشعارات مع اتصال بالشبكة ومصدره غير رسمي.",
-                        severity = RiskLevel.CRITICAL,
+                        severity = RiskLevel.WARNING,
                         points = 28,
                         confidence = ScanConfidence.SUSPICIOUS,
                     )
@@ -390,18 +387,18 @@ class AppSecurityScanner(private val context: Context) {
             }
             if (hasDeviceAdmin && hasOverlay) {
                 score += 28
-                if (!isOfficialStore) strongMalwareIndicators++
+                if (hasKnownExternalInstaller) strongMalwareIndicators++
                 findings.add(
                     RiskFinding(
                         titleAr = "تركيبة صلاحيات قفل الشاشة: مسؤول الجهاز + تغطية الشاشة",
                         detailAr = "هذا الجمع يحتاج مراجعة فورية عند ظهوره خارج تطبيقات إدارة الأجهزة المؤسسية.",
-                        severity = if (!isOfficialStore) RiskLevel.CRITICAL else RiskLevel.WARNING,
+                        severity = RiskLevel.WARNING,
                         points = 28,
-                        confidence = if (!isOfficialStore) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
+                        confidence = if (hasKnownExternalInstaller) ScanConfidence.SUSPICIOUS else ScanConfidence.WARNING,
                     )
                 )
             }
-            if (hasAudio && (hasLocation || hasCallLog) && hasInternet && !isOfficialStore) {
+            if (hasAudio && (hasLocation || hasCallLog) && hasInternet && hasKnownExternalInstaller) {
                 score += 24
                 strongMalwareIndicators++
                 findings.add(
@@ -482,13 +479,15 @@ class AppSecurityScanner(private val context: Context) {
 
         val cappedScore = score.coerceIn(0, 100)
         val riskLevel = when {
-            hasExactSignatureMatch || cappedScore >= 55 -> RiskLevel.CRITICAL
+            hasExactSignatureMatch -> RiskLevel.CRITICAL
+            strongMalwareIndicators >= 2 && cappedScore >= 55 -> RiskLevel.CRITICAL
             cappedScore >= 22 -> RiskLevel.WARNING
             else -> RiskLevel.SAFE
         }
 
         val confidence = when {
-            hasExactSignatureMatch || strongMalwareIndicators >= 2 -> ScanConfidence.DETECTED
+            hasExactSignatureMatch -> ScanConfidence.DETECTED
+            strongMalwareIndicators >= 2 && riskLevel == RiskLevel.CRITICAL -> ScanConfidence.SUSPICIOUS
             riskLevel == RiskLevel.CRITICAL -> ScanConfidence.SUSPICIOUS
             riskLevel == RiskLevel.WARNING -> ScanConfidence.WARNING
             else -> ScanConfidence.NO_KNOWN_THREAT

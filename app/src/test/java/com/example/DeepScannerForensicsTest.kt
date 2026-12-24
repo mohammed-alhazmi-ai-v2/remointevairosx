@@ -250,4 +250,43 @@ class DeepScannerForensicsTest {
         assertNotEquals(RiskLevel.CRITICAL, res.riskLevel)
         assertNotEquals(ScanConfidence.DETECTED, res.confidence)
     }
+
+    @Test
+    fun `unknown installer and common permission combination do not become confirmed threat`() = runTest {
+        val pkg = PackageInfo().apply {
+            packageName = "com.example.messaging"
+            versionName = "1.0"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "com.example.messaging"
+                targetSdkVersion = 35
+            }
+            requestedPermissions = arrayOf(
+                "android.permission.INTERNET",
+                "android.permission.RECEIVE_SMS",
+            )
+        }
+
+        val res = appScanner.inspectPackage(pkg, computeApkHash = false, includeIcons = false)
+
+        assertNotEquals(RiskLevel.CRITICAL, res.riskLevel)
+        assertNotEquals(ScanConfidence.DETECTED, res.confidence)
+    }
+
+    @Test
+    fun `debuggable flag alone remains review warning rather than confirmed detection`() = runTest {
+        val pkg = PackageInfo().apply {
+            packageName = "com.example.debugbuild"
+            versionName = "1.0"
+            applicationInfo = ApplicationInfo().apply {
+                packageName = "com.example.debugbuild"
+                targetSdkVersion = 35
+                flags = ApplicationInfo.FLAG_DEBUGGABLE
+            }
+        }
+
+        val res = appScanner.inspectPackage(pkg, computeApkHash = false, includeIcons = false)
+
+        assertNotEquals(RiskLevel.CRITICAL, res.riskLevel)
+        assertNotEquals(ScanConfidence.DETECTED, res.confidence)
+    }
 }

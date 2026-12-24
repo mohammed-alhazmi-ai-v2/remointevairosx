@@ -550,7 +550,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                     .sortedByDescending { it.riskScore }
                     .firstOrNull { it.riskLevel != RiskLevel.SAFE }
                     ?.appName
-                if (repository.settingsFlow.first().notificationsEnabled) {
+                if (criticalCount > 0 && repository.settingsFlow.first().notificationsEnabled) {
                     ThreatAlertNotifier.notifyManualScanThreats(
                         context = app,
                         totalScanned = collected.size,
@@ -559,7 +559,11 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                         topThreatName = topThreat,
                     )
                 }
-                "اكتمل الفحص — تم العثور على ${criticalCount + warningCount} عناصر تحتاج مراجعة."
+                if (criticalCount > 0) {
+                    "اكتمل الفحص — رُصد $criticalCount تهديد مؤكد محليًا، مع $warningCount ملاحظة للمراجعة."
+                } else {
+                    "اكتمل الفحص — توجد $warningCount ملاحظة إعداد/سلوك للمراجعة، ولم يُرصد تهديد مؤكد."
+                }
             }
         }
     }
