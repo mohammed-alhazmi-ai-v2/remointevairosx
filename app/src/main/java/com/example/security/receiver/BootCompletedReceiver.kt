@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.VpnService
 import com.example.SecurityShieldApp
 import com.example.security.firewall.SecurityFirewallVpnService
+import com.example.security.notification.ThreatAlertNotifier
 import com.example.security.scheduler.AutoScanScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val settings = app.repository.settingsFlow.first()
+                ThreatAlertNotifier.notifyProtectionStatus(context, settings.masterProtectionEnabled)
                 if (settings.masterProtectionEnabled && settings.autoScanEnabled) {
                     AutoScanScheduler.schedule(
                         context = context,

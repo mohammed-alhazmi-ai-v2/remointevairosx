@@ -22,6 +22,7 @@ import com.example.security.model.RiskLevel
  */
 object ThreatAlertNotifier {
 
+    private const val ID_PROTECTION_STATUS = 9001
     private const val ID_AUTOSCAN_CLEAN = 9102
     private const val ID_AUTOSCAN_THREAT = 9105
     private const val ID_CANARY_BREACH = 9104
@@ -42,6 +43,27 @@ object ThreatAlertNotifier {
     fun areNotificationsEnabled(context: Context): Boolean {
         return isPermissionGranted(context) &&
             NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun notifyProtectionStatus(context: Context, enabled: Boolean) {
+        if (!enabled) {
+            NotificationManagerCompat.from(context).cancel(ID_PROTECTION_STATUS)
+            return
+        }
+        if (!isPermissionGranted(context)) return
+        val openPending = buildOpenScanPendingIntent(context, ID_PROTECTION_STATUS, openStorageScan = false)
+        val notification = NotificationCompat.Builder(context, SecurityShieldApp.CHANNEL_PROTECTION_STATUS)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("ريمو انتيفيروس: الحماية مفعّلة")
+            .setContentText("الحماية المحلية تعمل في الخلفية وفق القواعد المحلية.")
+            .setContentIntent(openPending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        postSafely(context, ID_PROTECTION_STATUS, notification)
     }
 
     fun notifyAppInstallThreat(
@@ -289,6 +311,18 @@ object ThreatAlertNotifier {
         return PendingIntent.getActivity(
             context,
             requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildDismissPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, com.example.security.receiver.DismissNotificationReceiver::class.java).apply {
+            putExtra(com.example.security.receiver.DismissNotificationReceiver.EXTRA_NOTIFICATION_ID, requestCode)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode + 70000,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

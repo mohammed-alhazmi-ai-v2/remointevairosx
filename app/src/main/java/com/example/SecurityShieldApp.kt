@@ -48,6 +48,18 @@ class SecurityShieldApp : Application() {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
 
+            val protectionChannel = NotificationChannel(
+                CHANNEL_PROTECTION_STATUS,
+                "حالة الحماية",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "إشعار صغير يوضح أن الحماية المحلية مفعّلة"
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+
             val autoScanChannel = NotificationChannel(
                 CHANNEL_AUTOSCAN,
                 getString(R.string.channel_autoscan_name),
@@ -82,6 +94,7 @@ class SecurityShieldApp : Application() {
             }
 
             manager.createNotificationChannel(firewallChannel)
+            manager.createNotificationChannel(protectionChannel)
             manager.createNotificationChannel(autoScanChannel)
             manager.createNotificationChannel(realTimeChannel)
             manager.createNotificationChannel(threatAlertsChannel)
@@ -90,6 +103,7 @@ class SecurityShieldApp : Application() {
 
     companion object {
         const val CHANNEL_FIREWALL = "security_firewall_channel"
+        const val CHANNEL_PROTECTION_STATUS = "security_protection_status_channel"
         const val CHANNEL_AUTOSCAN = "security_autoscan_channel"
         const val CHANNEL_REALTIME = "security_realtime_channel"
         const val CHANNEL_THREAT_ALERTS = "security_threat_alerts_channel"

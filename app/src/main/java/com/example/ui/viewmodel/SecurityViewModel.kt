@@ -365,7 +365,17 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
         checkCanaryTraps(silent = true)
         refreshRulesQuietly()
         syncAutoScanScheduleOnLaunch()
+        syncProtectionStatusNotification()
         preloadInstalledAppsQuietly()
+    }
+
+    private fun syncProtectionStatusNotification() {
+        viewModelScope.launch {
+            ThreatAlertNotifier.notifyProtectionStatus(
+                app,
+                repository.settingsFlow.first().masterProtectionEnabled,
+            )
+        }
     }
 
     private fun refreshRulesQuietly() {
@@ -1388,6 +1398,7 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     fun setMasterProtectionEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setMasterProtectionEnabled(enabled)
+            ThreatAlertNotifier.notifyProtectionStatus(app, enabled)
             val current = repository.settingsFlow.first()
             val scheduleActive = enabled && current.autoScanEnabled
             val ok = AutoScanScheduler.schedule(
