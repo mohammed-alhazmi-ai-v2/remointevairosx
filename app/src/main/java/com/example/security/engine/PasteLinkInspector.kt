@@ -2,7 +2,6 @@ package com.example.security.engine
 
 import com.example.security.model.RiskLevel
 import java.net.URI
-import java.util.Base64
 
 enum class PasteLinkVerdict(val labelAr: String, val level: RiskLevel) {
     SAFE("آمن ظاهريًا", RiskLevel.SAFE),
@@ -48,7 +47,7 @@ object PasteLinkInspector {
         if (text.length >= 12 && text.none { it.isWhitespace() }) {
             runCatching {
                 val cleaned = text.replace('-', '+').replace('_', '/')
-                val bytes = Base64.getDecoder().decode(cleaned)
+                val bytes = decodeBase64(cleaned)
                 val asText = String(bytes, Charsets.UTF_8)
                 if (asText.length >= 8 && urlRegex.containsMatchIn(asText)) {
                     decoded = asText
@@ -174,6 +173,31 @@ object PasteLinkInspector {
             decodedText = decoded,
             redirectTarget = match?.value,
         )
+    }
+
+    /**
+     * Hand-rolled Base64 decoder so the inspector works from API 24
+     * (java.util.Base64 requires API 26). Throws on invalid input;
+     * callers wrap it in runCatching.
+     */
+    private fun decodeBase64(input: String): ByteArray {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val clean = input.trim().trimEnd('=')
+        require(clean.length % 4 != 1) { "Invalid Base64 length" }
+        val out = mutableListOf<Byte>()
+        var buffer = 0
+        var bits = 0
+        for (ch in clean) {
+            val value = alphabet.indexOf(ch)
+            require(value >= 0) { "Invalid Base64 character: $ch" }
+            buffer = (buffer shl 6) or value
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out += ((buffer shr bits) and 0xFF).toByte()
+            }
+        }
+        return out.toByteArray()
     }
 
     private fun decodeHexText(text: String): String? {
