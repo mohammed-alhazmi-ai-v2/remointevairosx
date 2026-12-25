@@ -289,6 +289,11 @@ private fun SecurityShieldRoot(
     val attackSurfaceReport by viewModel.attackSurfaceReport.collectAsStateWithLifecycle()
     val canaryReport by viewModel.canaryReport.collectAsStateWithLifecycle()
     val homographResult by viewModel.homographResult.collectAsStateWithLifecycle()
+    val pasteLinkReport by viewModel.pasteLinkReport.collectAsStateWithLifecycle()
+    val thermalSnapshot by viewModel.thermalSnapshot.collectAsStateWithLifecycle()
+    val isRefreshingThermal by viewModel.isRefreshingThermal.collectAsStateWithLifecycle()
+    val performanceReport by viewModel.performanceReport.collectAsStateWithLifecycle()
+    val isScanningPerformance by viewModel.isScanningPerformance.collectAsStateWithLifecycle()
     val wifiSecurityReport by viewModel.wifiSecurityReport.collectAsStateWithLifecycle()
     val passwordHealthResult by viewModel.passwordHealthResult.collectAsStateWithLifecycle()
     val isCheckingPasswordBreach by viewModel.isCheckingPasswordBreach.collectAsStateWithLifecycle()
@@ -584,6 +589,11 @@ private fun SecurityShieldRoot(
                         attackSurfaceReport = attackSurfaceReport,
                         canaryReport = canaryReport,
                         homographResult = homographResult,
+                        pasteLinkReport = pasteLinkReport,
+                        thermalSnapshot = thermalSnapshot,
+                        isRefreshingThermal = isRefreshingThermal,
+                        performanceReport = performanceReport,
+                        isScanningPerformance = isScanningPerformance,
                         wifiReport = wifiSecurityReport,
                         passwordResult = passwordHealthResult,
                         isCheckingPasswordBreach = isCheckingPasswordBreach,
@@ -609,6 +619,9 @@ private fun SecurityShieldRoot(
                         onCheckCanary = { viewModel.checkCanaryTraps(silent = false) },
                         onDisarmCanary = { viewModel.disarmCanaryTraps() },
                         onAnalyzeHomograph = { viewModel.analyzeHomographUrl(it) },
+                        onInspectPasteLink = { viewModel.inspectPasteLink(it) },
+                        onRefreshThermal = { viewModel.refreshThermalSnapshot() },
+                        onScanPerformance = { viewModel.scanPerformance() },
                         onActivatePanicLockdown = { viewModel.activatePanicLockdown() },
                         behavioralEvents = behavioralEvents,
                         pendingRestoreItem = pendingRestoreItem,

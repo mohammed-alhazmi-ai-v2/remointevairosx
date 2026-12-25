@@ -10,6 +10,7 @@ import com.example.security.engine.AppSecurityScanner
 import com.example.security.engine.CanaryTrapStatus
 import com.example.security.engine.DevicePostureAuditor
 import com.example.security.engine.RansomwareCanaryEngine
+import com.example.security.engine.ThermalGuard
 import com.example.security.model.RiskLevel
 import com.example.security.notification.ThreatAlertNotifier
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,12 @@ class AutoScanJobService : JobService() {
             try {
                 val settings = app.repository.settingsFlow.first()
                 if (!settings.masterProtectionEnabled || !settings.autoScanEnabled) {
+                    return@launch
+                }
+                // Thermal guard: skip the heavy scheduled pass while the device is hot.
+                // The job is periodic, so the next run retries after the phone cools down.
+                val thermalStatus = ThermalGuard.currentThermalStatus(applicationContext)
+                if (ThermalGuard.shouldSkipHeavyWork(thermalStatus)) {
                     return@launch
                 }
                 val connectivity = getSystemService(ConnectivityManager::class.java)

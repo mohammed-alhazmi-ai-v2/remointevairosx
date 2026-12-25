@@ -52,6 +52,9 @@ interface SecurityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFirewallEvent(event: FirewallEventEntity)
 
+    @Query("DELETE FROM firewall_events WHERE id NOT IN (SELECT id FROM firewall_events ORDER BY timestampMillis DESC LIMIT 80)")
+    suspend fun trimFirewallEvents()
+
     @Query("DELETE FROM firewall_events")
     suspend fun clearFirewallEvents()
 

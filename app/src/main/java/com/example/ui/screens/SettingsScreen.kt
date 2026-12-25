@@ -342,7 +342,7 @@ fun SettingsScreen(
                             } else if (settings.autoScanEnabled) {
                                 if (s.isArabic) "مفعّل" else "Enabled"
                             } else {
-                                if (s.isArabic) "متوقف" else "Disabled"
+                                if (s.isArabic) "متوقف — لن يُجدول إلا بموافقتك" else "Off — scheduled only with your consent"
                             },
                             enabled = settings.autoScanEnabled,
                             parentEnabled = settings.masterProtectionEnabled,

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -113,6 +114,11 @@ fun ToolsScreen(
     attackSurfaceReport: AttackSurfaceReport,
     canaryReport: CanaryTrapReport,
     homographResult: HomographAnalysisResult?,
+    pasteLinkReport: com.example.security.engine.PasteLinkReport?,
+    thermalSnapshot: com.example.security.engine.ThermalSnapshot?,
+    isRefreshingThermal: Boolean,
+    performanceReport: com.example.security.engine.PerformanceReport?,
+    isScanningPerformance: Boolean,
     wifiReport: WifiSecurityReport,
     passwordResult: PasswordHealthResult?,
     isCheckingPasswordBreach: Boolean,
@@ -134,6 +140,9 @@ fun ToolsScreen(
     onCheckCanary: () -> Unit,
     onDisarmCanary: () -> Unit,
     onAnalyzeHomograph: (String) -> Unit,
+    onInspectPasteLink: (String) -> Unit,
+    onRefreshThermal: () -> Unit,
+    onScanPerformance: () -> Unit,
     onActivatePanicLockdown: () -> Unit,
     behavioralEvents: List<BehavioralEventEntity>,
     pendingRestoreItem: QuarantinedItemEntity?,
@@ -145,6 +154,7 @@ fun ToolsScreen(
     modifier: Modifier = Modifier,
 ) {
     val s = tr()
+    val context = LocalContext.current
     if (activeSection != ToolSection.OVERVIEW) {
         BackHandler { onSelectSection(ToolSection.OVERVIEW) }
     }
@@ -206,6 +216,31 @@ fun ToolsScreen(
                 result = homographResult,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
                 onAnalyze = onAnalyzeHomograph,
+            )
+            ToolSection.PASTE_LINK -> PasteLinkInspectorView(
+                report = pasteLinkReport,
+                onBack = { onSelectSection(ToolSection.OVERVIEW) },
+                onInspect = onInspectPasteLink,
+            )
+            ToolSection.THERMAL_PULSE -> ThermalPulseView(
+                snapshot = thermalSnapshot,
+                isRefreshing = isRefreshingThermal,
+                onBack = { onSelectSection(ToolSection.OVERVIEW) },
+                onRefresh = onRefreshThermal,
+            )
+            ToolSection.PERFORMANCE -> PerformanceBoosterView(
+                report = performanceReport,
+                isScanning = isScanningPerformance,
+                onBack = { onSelectSection(ToolSection.OVERVIEW) },
+                onScan = onScanPerformance,
+                onOpenAppControls = { pkg ->
+                    val intent = com.example.security.engine.PerformanceBooster.appInfoIntent(context, pkg)
+                    runCatching { context.startActivity(intent) }
+                },
+                onOpenBatterySettings = {
+                    val intent = com.example.security.engine.PerformanceBooster.batteryOptimizationIntent()
+                    runCatching { context.startActivity(intent) }
+                },
             )
             ToolSection.DEVICE_AUDIT -> DeviceAuditView(
                 items = deviceAuditItems,
@@ -411,6 +446,42 @@ private fun ToolsOverview(
                 onEnableFeature = { onSetWebLinkProtection(true) },
                 onDisableFeature = { onSetWebLinkProtection(false) },
                 isArabic = s.isArabic,
+            )
+        }
+        item {
+            ToolRowCard(
+                title = if (s.isArabic) "مفحّص الروابط اللاصقة (حصري)" else "Paste-Link Inspector",
+                subtitle = if (s.isArabic) "افحص أي نص قبل لصقه: وجهات Base64/Hex مخفية، روابط قصيرة، وانتحال نطاقات — محليًا بالكامل" else "Inspect any text before pasting: hidden Base64/Hex destinations, short links and look-alike domains — fully on-device",
+                badge = pasteLinkReport?.verdict?.labelAr ?: if (s.isArabic) "جديد" else "New",
+                badgeLevel = pasteLinkReport?.verdict?.level ?: RiskLevel.SAFE,
+                icon = Icons.Rounded.ContentPasteSearch,
+                iconResId = R.drawable.img_icon_web,
+                onClick = { onSelectSection(ToolSection.PASTE_LINK) },
+                testTag = "tool_paste_link",
+            )
+        }
+        item {
+            ToolRowCard(
+                title = if (s.isArabic) "نبض البطارية والحرارة (حصري)" else "Battery & Thermal Pulse",
+                subtitle = if (s.isArabic) "قراءة فورية لحرارة الجهاز والشحن، مع تأجيل الفحص الثقيل تلقائيًا عند السخونة" else "Live thermal and charging read-out; heavy scans auto-defer when the device is hot",
+                badge = thermalSnapshot?.level?.labelAr ?: if (s.isArabic) "جديد" else "New",
+                badgeLevel = thermalSnapshot?.let { com.example.security.engine.ThermalGuard.riskLevelFor(it.level) } ?: RiskLevel.SAFE,
+                icon = Icons.Rounded.HealthAndSafety,
+                iconResId = R.drawable.img_icon_scan,
+                onClick = { onSelectSection(ToolSection.THERMAL_PULSE) },
+                testTag = "tool_thermal_pulse",
+            )
+        }
+        item {
+            ToolRowCard(
+                title = if (s.isArabic) "مسرّع الهاتف وفحص الرام (حصري)" else "Phone Booster & RAM Check",
+                subtitle = if (s.isArabic) "فحص RAM والحرارة وتطبيقات الخلفية؛ الإيقاف بإذنك فقط عبر إعدادات Android" else "RAM, heat and background-app check; stopping is consent-only via Android settings",
+                badge = performanceReport?.let { "${com.example.security.engine.PerformanceBooster.healthScore(it)}٪" } ?: if (s.isArabic) "جديد" else "New",
+                badgeLevel = performanceReport?.let { com.example.security.engine.PerformanceBooster.riskLevelFor(it) } ?: RiskLevel.SAFE,
+                icon = Icons.Rounded.Speed,
+                iconResId = R.drawable.img_icon_scan,
+                onClick = { onSelectSection(ToolSection.PERFORMANCE) },
+                testTag = "tool_performance_booster",
             )
         }
         item {
@@ -1094,4 +1165,3 @@ private fun PermissionAuditorView(
         }
     }
 }
-

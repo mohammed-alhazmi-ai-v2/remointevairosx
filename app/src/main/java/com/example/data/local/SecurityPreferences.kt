@@ -36,7 +36,8 @@ data class SecuritySettings(
     val externalStorageAlertEnabled: Boolean = true,
     // VPN firewall is opt-in because a foreground VPN can materially increase battery use.
     val persistentFirewallEnabled: Boolean = false,
-    val autoScanEnabled: Boolean = true,
+    // Scheduled scans are consent-only: nothing is queued until the user enables this.
+    val autoScanEnabled: Boolean = false,
     val autoScanInterval: AutoScanInterval = AutoScanInterval.DAILY,
     // Deep/background scans run only while charging unless the user explicitly opts out.
     val scanOnlyWhileCharging: Boolean = true,
@@ -109,7 +110,7 @@ class SecurityPreferences(private val context: Context) {
             externalStorageAlertEnabled = prefs[Keys.EXTERNAL_STORAGE_ALERT] ?: true,
             persistentFirewallEnabled = prefs[Keys.PERSISTENT_FIREWALL] ?: false,
             dnsThreatGuardEnabled = prefs[Keys.DNS_THREAT_GUARD] ?: false,
-            autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: true,
+            autoScanEnabled = prefs[Keys.AUTO_SCAN_ENABLED] ?: false,
             autoScanInterval = interval,
             scanOnlyWhileCharging = prefs[Keys.SCAN_CHARGING_ONLY] ?: true,
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,

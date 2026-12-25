@@ -43,6 +43,14 @@ object FirewallStateBus {
         )
     }
 
+    fun recordDroppedPackets(packets: Long, bytes: Long) {
+        if (packets <= 0L) return
+        _state.value = _state.value.copy(
+            sessionBlockedPackets = _state.value.sessionBlockedPackets + packets,
+            sessionBlockedBytes = _state.value.sessionBlockedBytes + bytes,
+        )
+    }
+
     fun describeError(errorCode: String?, isArabic: Boolean): String? {
         if (errorCode.isNullOrBlank()) return null
         return when (errorCode) {

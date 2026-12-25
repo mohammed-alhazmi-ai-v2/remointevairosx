@@ -34,10 +34,14 @@ import com.example.security.engine.HomographTyposquatAnalyzer
 import com.example.security.engine.IntegritySnapshotSummary
 import com.example.security.engine.PasswordHealthResult
 import com.example.security.engine.PasswordLeakChecker
+import com.example.security.engine.PasteLinkInspector
+import com.example.security.engine.PasteLinkReport
 import com.example.security.engine.RansomwareCanaryEngine
 import com.example.security.engine.SecurityRadarEngine
 import com.example.security.engine.StorageVolumeScanner
 import com.example.security.engine.StorageVolumeSummary
+import com.example.security.engine.ThermalGuard
+import com.example.security.engine.ThermalSnapshot
 import com.example.security.engine.UrlPhishingAnalyzer
 import com.example.security.engine.WifiSecurityAuditor
 import com.example.security.engine.WifiSecurityReport
@@ -110,6 +114,21 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
 
     private val _homographResult = MutableStateFlow<HomographAnalysisResult?>(null)
     val homographResult: StateFlow<HomographAnalysisResult?> = _homographResult.asStateFlow()
+
+    private val _pasteLinkReport = MutableStateFlow<PasteLinkReport?>(null)
+    val pasteLinkReport: StateFlow<PasteLinkReport?> = _pasteLinkReport.asStateFlow()
+
+    private val _thermalSnapshot = MutableStateFlow<ThermalSnapshot?>(null)
+    val thermalSnapshot: StateFlow<ThermalSnapshot?> = _thermalSnapshot.asStateFlow()
+
+    private val _isRefreshingThermal = MutableStateFlow(false)
+    val isRefreshingThermal: StateFlow<Boolean> = _isRefreshingThermal.asStateFlow()
+
+    private val _performanceReport = MutableStateFlow<com.example.security.engine.PerformanceReport?>(null)
+    val performanceReport: StateFlow<com.example.security.engine.PerformanceReport?> = _performanceReport.asStateFlow()
+
+    private val _isScanningPerformance = MutableStateFlow(false)
+    val isScanningPerformance: StateFlow<Boolean> = _isScanningPerformance.asStateFlow()
 
     private val _wifiSecurityReport = MutableStateFlow(wifiAuditor.inspect())
     val wifiSecurityReport: StateFlow<WifiSecurityReport> = _wifiSecurityReport.asStateFlow()
@@ -1374,6 +1393,33 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
             return
         }
         _homographResult.value = HomographTyposquatAnalyzer.analyze(rawUrl)
+    }
+
+    fun inspectPasteLink(rawText: String) {
+        if (rawText.isBlank()) return
+        _pasteLinkReport.value = PasteLinkInspector.inspect(rawText)
+    }
+
+    fun refreshThermalSnapshot() {
+        viewModelScope.launch {
+            _isRefreshingThermal.value = true
+            try {
+                _thermalSnapshot.value = ThermalGuard.snapshot(app)
+            } finally {
+                _isRefreshingThermal.value = false
+            }
+        }
+    }
+
+    fun scanPerformance() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isScanningPerformance.value = true
+            try {
+                _performanceReport.value = com.example.security.engine.PerformanceBooster.inspect(app)
+            } finally {
+                _isScanningPerformance.value = false
+            }
+        }
     }
 
     fun activatePanicLockdown() {

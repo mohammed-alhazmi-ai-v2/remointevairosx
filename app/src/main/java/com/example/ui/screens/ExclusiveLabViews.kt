@@ -42,6 +42,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +59,11 @@ import com.example.security.engine.AttackSurfaceReport
 import com.example.security.engine.CanaryTrapReport
 import com.example.security.engine.CanaryTrapStatus
 import com.example.security.engine.HomographAnalysisResult
+import com.example.security.engine.PasteLinkReport
+import com.example.security.engine.PerformanceBooster
+import com.example.security.engine.PerformanceReport
 import com.example.security.engine.SecurityRadarEngine
+import com.example.security.engine.ThermalSnapshot
 import com.example.security.model.RiskLevel
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.RadarExposureChart
@@ -553,6 +559,379 @@ fun HomographLabView(
                                     Text(alert.scriptLabelAr, style = MaterialTheme.typography.bodySmall, color = statusColorFor(RiskLevel.CRITICAL))
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PasteLinkInspectorView(
+    report: PasteLinkReport?,
+    onBack: () -> Unit,
+    onInspect: (String) -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
+                }
+                Text("مفحّص الروابط اللاصقة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("افحص أي نص قبل لصقه في المتصفح", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        "الصق أي رابط أو نص مشبوه هنا أولًا. نكشف الوجهات المخفية بترميز Base64/Hex، والروابط القصيرة، وانتحال النطاقات، ومعاملات تسجيل الدخول الخادعة — كل ذلك محليًا دون إرسال النص لأي خادم.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth().testTag("paste_link_input"),
+                        placeholder = { Text("الصق الرابط أو النص المشبوه هنا") },
+                        shape = RoundedCornerShape(14.dp),
+                        minLines = 2,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onInspect(input) },
+                            enabled = input.isNotBlank(),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("paste_link_inspect_button"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("افحص قبل اللصق")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val sample = "aHR0cHM6Ly9wYXlwYWwtdmVyaWZ5LmV4YW1wbGUtdGVzdC5jb20vbG9naW4/aXNzZXQ9cGFzc3dvcmQ9eA=="
+                                input = sample
+                                onInspect(sample)
+                            },
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text("تجربة مثال")
+                        }
+                    }
+                }
+            }
+        }
+        if (report != null) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("paste_link_report"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = statusContainerFor(report.verdict.level).copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, statusColorFor(report.verdict.level).copy(alpha = 0.45f)),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(report.verdict.labelAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = statusColorFor(report.verdict.level), modifier = Modifier.weight(1f))
+                            RiskBadge(report.verdict.level)
+                        }
+                        Text("النطاق: ${report.host} • البروتوكول: ${report.scheme}", style = MaterialTheme.typography.labelLarge)
+                        report.decodedText?.let { decoded ->
+                            Text("الوجهة المخفية المكتشفة: $decoded", style = MaterialTheme.typography.bodySmall)
+                        }
+                        report.findings.forEach { finding ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(finding.titleAr, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(finding.detailAr, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ThermalPulseView(
+    snapshot: ThermalSnapshot?,
+    isRefreshing: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
+                }
+                Text("نبض البطارية والحرارة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "قراءة فورية من نظام Android لحالة الحرارة والبطارية. عند السخونة الشديدة نؤجل الفحص المجدول الثقيل تلقائيًا بدل أن يسخن الجهاز أكثر.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (snapshot != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(snapshot.level.labelAr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(snapshot.chargingTextAr, style = MaterialTheme.typography.bodySmall)
+                            }
+                            RiskBadge(
+                                when (snapshot.level) {
+                                    com.example.security.engine.ThermalLevel.COOL -> RiskLevel.SAFE
+                                    com.example.security.engine.ThermalLevel.WARM -> RiskLevel.WARNING
+                                    else -> RiskLevel.CRITICAL
+                                },
+                            )
+                        }
+                        Text(snapshot.hintAr, style = MaterialTheme.typography.bodySmall)
+                        if (snapshot.batteryPercent >= 0) {
+                            LinearProgressIndicator(
+                                progress = { snapshot.batteryPercent.coerceIn(0, 100) / 100f },
+                                modifier = Modifier.fillMaxWidth().height(10.dp),
+                            )
+                        }
+                    } else {
+                        Text("اضغط تحديث لقراءة حرارة الجهاز الحالية.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = onRefresh,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("thermal_refresh_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (isRefreshing) "جارٍ القراءة…" else "تحديث القراءة")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PerformanceBoosterView(
+    report: PerformanceReport?,
+    isScanning: Boolean,
+    onBack: () -> Unit,
+    onScan: () -> Unit,
+    onOpenAppControls: (String) -> Unit,
+    onOpenBatterySettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    var pendingPackage by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    if (pendingPackage != null) {
+        val (pkg, label) = pendingPackage!!
+        AlertDialog(
+            onDismissRequest = { pendingPackage = null },
+            title = { Text("إيقاف تطبيق الخلفية؟") },
+            text = {
+                Text(
+                    "سيفتح ريمو صفحة إعدادات Android الرسمية لتطبيق «$label». " +
+                        "اضغط «فرض الإيقاف» هناك فقط إذا كنت متأكدًا؛ لن يوقف ريمو أي تطبيق تلقائيًا. " +
+                        "إيقاف تطبيقات المراسلة أو الخدمات قد يمنع وصول إشعاراتها.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingPackage = null
+                        onOpenAppControls(pkg)
+                    },
+                    modifier = Modifier.testTag("perf_confirm_stop_button"),
+                ) { Text("نعم، افتح إعدادات التطبيق") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPackage = null }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
+                }
+                Text("مسرّع الهاتف وفحص الرام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "فحص فوري لذاكرة RAM وحرارة الجهاز وتطبيقات الخلفية. أي إيقاف يتم فقط بعد تأكيدك، وعبر صفحة Android الرسمية — لا إيقاف تلقائي ولا قتل عمليات خفي.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = onScan,
+                        enabled = !isScanning,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("perf_scan_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (isScanning) "جارٍ الفحص…" else "فحص الرام والأداء الآن")
+                    }
+                    if (report != null) {
+                        val score = PerformanceBooster.healthScore(report)
+                        val level = PerformanceBooster.riskLevelFor(report)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("صحة الأداء: $score٪", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "RAM: ${PerformanceBooster.formatBytes(report.ram.availableBytes)} متاح من ${PerformanceBooster.formatBytes(report.ram.totalBytes)} (${report.ram.usedPercent}٪ مستخدم)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text("ضغط الذاكرة: ${report.ram.pressure.labelAr}", style = MaterialTheme.typography.bodySmall)
+                                Text("استهلاك ريمو نفسه: نحو ${PerformanceBooster.formatBytes(report.ownProcessPssBytes)}", style = MaterialTheme.typography.bodySmall)
+                                Text("الحرارة: ${report.thermal.level.labelAr} — ${report.thermal.chargingTextAr}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            RiskBadge(level, customLabel = "$score٪")
+                        }
+                        LinearProgressIndicator(
+                            progress = { report.ram.usedPercent.coerceIn(0, 100) / 100f },
+                            modifier = Modifier.fillMaxWidth().height(10.dp).testTag("perf_ram_bar"),
+                            color = statusColorFor(level),
+                        )
+                        report.suggestionsAr.forEach { suggestion ->
+                            Text("• $suggestion", style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenBatterySettings,
+                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("perf_battery_settings_button"),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text("فتح إعدادات تحسين بطارية التطبيقات")
+                        }
+                    }
+                }
+            }
+        }
+        if (report != null && report.boostCandidates.isNotEmpty()) {
+            item {
+                Text(
+                    "مرشحات الإيقاف في الخلفية (${report.boostCandidates.size}) — بإذنك فقط",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            items(report.boostCandidates, key = { it.packageName }) { app ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${app.importanceLabelAr} • ذاكرة: ${PerformanceBooster.formatBytes(app.pssBytes)} • ${app.packageName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { pendingPackage = app.packageName to app.label },
+                            modifier = Modifier.testTag("perf_stop_${app.packageName}"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("إيقاف…")
+                        }
+                    }
+                }
+            }
+        }
+        if (report != null && report.runningApps.isNotEmpty()) {
+            item {
+                Text(
+                    "كل العمليات الجارية (${report.runningApps.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            items(report.runningApps.take(25), key = { "all_${it.packageName}" }) { app ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${app.importanceLabelAr} • ${PerformanceBooster.formatBytes(app.pssBytes)}${if (app.isSystemApp) " • نظام" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

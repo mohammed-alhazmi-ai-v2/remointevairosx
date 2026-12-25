@@ -78,6 +78,7 @@ class SecurityRepository(
                 bytesCount = bytesCount,
             )
         )
+        dao.trimFirewallEvents()
     }
 
     suspend fun clearFirewallEvents() = dao.clearFirewallEvents()

@@ -272,6 +272,10 @@ class SecurityFirewallVpnService : VpnService() {
             val buffer = ByteArray(32767)
             var pendingPackets = 0L
             var pendingBytes = 0L
+            // UI counter flush is batched: touching a StateFlow per packet woke the whole
+            // composition tree hundreds of times per second and heated the device.
+            var pendingUiPackets = 0L
+            var pendingUiBytes = 0L
             var lastFlushTime = System.currentTimeMillis()
             var unexpectedTermination = false
             try {
@@ -279,11 +283,13 @@ class SecurityFirewallVpnService : VpnService() {
                     while (isActive) {
                         val length = input.read(buffer)
                         if (length > 0) {
-                            FirewallStateBus.recordDroppedPacket(length.toLong())
                             pendingPackets++
                             pendingBytes += length.toLong()
+                            pendingUiPackets++
+                            pendingUiBytes += length.toLong()
                             val now = System.currentTimeMillis()
-                            if (now - lastFlushTime > 3000L || pendingPackets >= 20L) {
+                            if (now - lastFlushTime > 30_000L || pendingPackets >= 2_000L) {
+                                FirewallStateBus.recordDroppedPackets(pendingUiPackets, pendingUiBytes)
                                 app.repository.addBlockedTraffic(pendingPackets, pendingBytes)
                                 app.repository.logFirewallEvent(
                                     packageName = if (lockdown) "ALL" else "RULED",
@@ -293,6 +299,8 @@ class SecurityFirewallVpnService : VpnService() {
                                 )
                                 pendingPackets = 0L
                                 pendingBytes = 0L
+                                pendingUiPackets = 0L
+                                pendingUiBytes = 0L
                                 lastFlushTime = now
                             }
                         } else if (length < 0) {
@@ -307,6 +315,9 @@ class SecurityFirewallVpnService : VpnService() {
                 unexpectedTermination = true
                 Log.e(TAG, "Firewall tunnel read failed", error)
             } finally {
+                if (pendingUiPackets > 0L) {
+                    FirewallStateBus.recordDroppedPackets(pendingUiPackets, pendingUiBytes)
+                }
                 if (pendingPackets > 0L) {
                     serviceScope.launch {
                         app.repository.addBlockedTraffic(pendingPackets, pendingBytes)
