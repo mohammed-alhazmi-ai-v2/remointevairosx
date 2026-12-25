@@ -103,9 +103,8 @@ object PerformanceBooster {
             } ?: false
             val label = ai?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
             val pssKb = runCatching {
-                val mem = Debug.MemoryInfo()
-                Debug.getMemoryInfo(proc.pid, mem)
-                mem.totalPss.toLong().coerceAtLeast(0L)
+                val infos = am?.getProcessMemoryInfo(intArrayOf(proc.pid))
+                infos?.firstOrNull()?.totalPss?.toLong()?.coerceAtLeast(0L) ?: 0L
             }.getOrDefault(0L)
             BackgroundAppUsage(
                 packageName = pkg,
