@@ -602,7 +602,7 @@ private fun SecurityShieldRoot(
                         isScanningPerformance = isScanningPerformance,
                         cleanupResult = cleanupResult,
                         isBoosting = isBoosting,
-                        wifiReport = wifiReport,
+                        wifiReport = wifiSecurityReport,
                         passwordResult = passwordHealthResult,
                         isCheckingPasswordBreach = isCheckingPasswordBreach,
                         onSetWebLinkProtection = { viewModel.setWebLinkProtectionEnabled(it) },
