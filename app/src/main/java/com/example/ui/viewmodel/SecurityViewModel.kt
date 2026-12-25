@@ -67,6 +67,7 @@ import com.example.security.rules.RuleBundleStatus
 import com.example.security.rules.RuleUpdateOutcome
 import com.example.security.scheduler.AutoScanScheduler
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted

@@ -83,8 +83,8 @@ object PerformanceBooster {
     }
 
     fun ownProcessPssBytes(context: Context): Long {
-        val pid = android.os.Process.myPid()
-        val mem = Debug.getMemoryInfo(pid)
+        val mem = Debug.MemoryInfo()
+        Debug.getMemoryInfo(mem)
         return (mem.totalPss.toLong().coerceAtLeast(0L)) * 1024L
     }
 
@@ -103,7 +103,9 @@ object PerformanceBooster {
             } ?: false
             val label = ai?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
             val pssKb = runCatching {
-                Debug.getMemoryInfo(proc.pid).totalPss.toLong().coerceAtLeast(0L)
+                val mem = Debug.MemoryInfo()
+                Debug.getMemoryInfo(proc.pid, mem)
+                mem.totalPss.toLong().coerceAtLeast(0L)
             }.getOrDefault(0L)
             BackgroundAppUsage(
                 packageName = pkg,
