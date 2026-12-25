@@ -131,6 +131,12 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
     private val _isScanningPerformance = MutableStateFlow(false)
     val isScanningPerformance: StateFlow<Boolean> = _isScanningPerformance.asStateFlow()
 
+    private val _cleanupResult = MutableStateFlow<com.example.security.engine.PerformanceBooster.CleanupResult?>(null)
+    val cleanupResult: StateFlow<com.example.security.engine.PerformanceBooster.CleanupResult?> = _cleanupResult.asStateFlow()
+
+    private val _isBoosting = MutableStateFlow(false)
+    val isBoosting: StateFlow<Boolean> = _isBoosting.asStateFlow()
+
     private val _wifiSecurityReport = MutableStateFlow(wifiAuditor.inspect())
     val wifiSecurityReport: StateFlow<WifiSecurityReport> = _wifiSecurityReport.asStateFlow()
 
@@ -1419,6 +1425,23 @@ class SecurityViewModel(application: Application) : AndroidViewModel(application
                 _performanceReport.value = com.example.security.engine.PerformanceBooster.inspect(app)
             } finally {
                 _isScanningPerformance.value = false
+            }
+        }
+    }
+
+    /** One-tap boost from Home: diagnose slowness causes, clean temp/cache
+     *  leftovers, then refresh the performance report. Protection state,
+     *  firewall and quarantine are never touched. */
+    fun boostPhone() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isBoosting.value = true
+            try {
+                _performanceReport.value = com.example.security.engine.PerformanceBooster.inspect(app)
+                _cleanupResult.value = com.example.security.engine.PerformanceBooster.cleanOwnCaches(app)
+                _performanceReport.value = com.example.security.engine.PerformanceBooster.inspect(app)
+                _statusMessage.value = "اكتمل التسريع — الحماية وجدار الحماية ما زالا يعملان كالمعتاد."
+            } finally {
+                _isBoosting.value = false
             }
         }
     }

@@ -119,6 +119,8 @@ fun ToolsScreen(
     isRefreshingThermal: Boolean,
     performanceReport: com.example.security.engine.PerformanceReport?,
     isScanningPerformance: Boolean,
+    cleanupResult: com.example.security.engine.PerformanceBooster.CleanupResult?,
+    isBoosting: Boolean,
     wifiReport: WifiSecurityReport,
     passwordResult: PasswordHealthResult?,
     isCheckingPasswordBreach: Boolean,
@@ -143,6 +145,7 @@ fun ToolsScreen(
     onInspectPasteLink: (String) -> Unit,
     onRefreshThermal: () -> Unit,
     onScanPerformance: () -> Unit,
+    onBoostPhone: () -> Unit,
     onActivatePanicLockdown: () -> Unit,
     behavioralEvents: List<BehavioralEventEntity>,
     pendingRestoreItem: QuarantinedItemEntity?,
@@ -234,8 +237,11 @@ fun ToolsScreen(
             ToolSection.PERFORMANCE -> PerformanceBoosterView(
                 report = performanceReport,
                 isScanning = isScanningPerformance,
+                cleanupResult = cleanupResult,
+                isBoosting = isBoosting,
                 onBack = { onSelectSection(ToolSection.OVERVIEW) },
                 onScan = onScanPerformance,
+                onBoost = onBoostPhone,
                 onOpenAppControls = { pkg ->
                     val intent = com.example.security.engine.PerformanceBooster.appInfoIntent(context, pkg)
                     runCatching { context.startActivity(intent) }

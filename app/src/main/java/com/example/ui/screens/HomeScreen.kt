@@ -82,6 +82,10 @@ fun HomeScreen(
     onNavigateTab: (SecurityTab) -> Unit,
     onOpenStorageScan: () -> Unit,
     onOpenTool: (ToolSection) -> Unit,
+    performanceReport: com.example.security.engine.PerformanceReport? = null,
+    cleanupResult: com.example.security.engine.PerformanceBooster.CleanupResult? = null,
+    isBoosting: Boolean = false,
+    onBoostPhone: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val s = tr()
@@ -332,6 +336,138 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Prominent one-tap phone boost: diagnose slowness causes, clean
+            // temp/cache leftovers, and keep the protection shield visible.
+            item {
+                val boostScore = performanceReport?.let {
+                    com.example.security.engine.PerformanceBooster.healthScore(it)
+                }
+                val boostLevel = performanceReport?.let {
+                    com.example.security.engine.PerformanceBooster.riskLevelFor(it)
+                } ?: RiskLevel.SAFE
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .testTag("home_boost_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoMode,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (s.isArabic) "تسريع الهاتف وتنظيفه" else "Boost & Clean Phone",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = when {
+                                        isBoosting -> if (s.isArabic) "جارٍ تشخيص البطء وتنظيف المؤقتات…" else "Diagnosing slowness and cleaning caches…"
+                                        cleanupResult != null -> if (s.isArabic) {
+                                            "حُرّرت ${com.example.security.engine.PerformanceBooster.formatBytes(cleanupResult.freedBytes)} من المؤقتات والمخلفات"
+                                        } else {
+                                            "Freed ${com.example.security.engine.PerformanceBooster.formatBytes(cleanupResult.freedBytes)} of caches & leftovers"
+                                        }
+                                        performanceReport != null -> if (s.isArabic) {
+                                            "RAM ${performanceReport.ram.usedPercent}٪ • الحرارة ${performanceReport.thermal.level.labelAr} • صحة الأداء $boostScore٪"
+                                        } else {
+                                            "RAM ${performanceReport.ram.usedPercent}% • Heat ${performanceReport.thermal.level.labelAr} • Health $boostScore%"
+                                        }
+                                        else -> if (s.isArabic) "تنظيف المؤقتات والمخلفات وفحص أسباب البطء بلمسة واحدة" else "One-tap cache cleanup and slowness diagnosis"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (boostScore != null) {
+                                RiskBadge(level = boostLevel, customLabel = "$boostScore٪")
+                            }
+                        }
+
+                        // Why the phone feels slow — shown before cleaning so the
+                        // user understands the causes, then fixed in one tap.
+                        if (performanceReport != null) {
+                            performanceReport.suggestionsAr.take(3).forEach { cause ->
+                                Text("• $cause", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (cleanupResult != null && !isBoosting) {
+                            cleanupResult.detailsAr.take(3).forEach { detail ->
+                                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (s.isArabic) "اكتمل التسريع — شعار الحماية وحالة الجدار الناري ما زالا ظاهرين ويعملان" else "Boost complete — protection shield & firewall status remain visible and active",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onBoostPhone,
+                                enabled = !isBoosting,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("home_boost_button"),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(if (isBoosting) (if (s.isArabic) "جارٍ التسريع…" else "Boosting…") else (if (s.isArabic) "سرّع هاتفي الآن" else "Boost My Phone"))
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenTool(ToolSection.PERFORMANCE) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("home_boost_details_button"),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text(if (s.isArabic) "تفاصيل الرام والخلفية" else "RAM & Background Details")
                             }
                         }
                     }

@@ -203,4 +203,111 @@ object PerformanceBooster {
 
     fun isOwnPackage(context: Context, packageName: String): Boolean =
         packageName == context.packageName
+
+    // ---- Real one-tap cleanup (own sandbox only; never touches other apps' data) ----
+
+    data class CleanupResult(
+        val freedBytes: Long,
+        val filesDeleted: Int,
+        val cacheBytesBefore: Long,
+        val cacheBytesAfter: Long,
+        val detailsAr: List<String>,
+    )
+
+    private fun dirSize(file: java.io.File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        var total = 0L
+        file.listFiles()?.forEach { total += dirSize(it) }
+        return total
+    }
+
+    private fun cleanDir(dir: java.io.File?): Pair<Long, Int> {
+        if (dir == null || !dir.exists()) return 0L to 0
+        var freed = 0L
+        var count = 0
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                val (f, c) = cleanDir(child)
+                freed += f
+                count += c
+                if (child.delete()) count++
+            } else {
+                val len = child.length()
+                if (child.delete()) {
+                    freed += len
+                    count++
+                }
+            }
+        }
+        return freed to count
+    }
+
+    /**
+     * Measures and clears this app's own caches: internal cacheDir, external
+     * cacheDir, code cache, and stale Room WAL/SHM sidecar files older than
+     * one hour. Other apps' caches cannot be deleted directly on modern
+     * Android — those are handled by opening their official settings page.
+     */
+    fun measureCaches(context: Context): Long {
+        val dirs = listOfNotNull(
+            context.cacheDir,
+            runCatching { context.externalCacheDir }.getOrNull(),
+            runCatching { context.codeCacheDir }.getOrNull(),
+        )
+        return dirs.sumOf { dirSize(it) }
+    }
+
+    fun cleanOwnCaches(context: Context): CleanupResult {
+        val before = measureCaches(context)
+        var freed = 0L
+        var count = 0
+        val details = mutableListOf<String>()
+
+        val internal = cleanDir(context.cacheDir)
+        freed += internal.first; count += internal.second
+        if (internal.second > 0) details += "حُذفت ملفات مؤقتة داخلية (${formatBytes(internal.first)})"
+
+        runCatching { context.externalCacheDir }.getOrNull()?.let { ext ->
+            val r = cleanDir(ext)
+            freed += r.first; count += r.second
+            if (r.second > 0) details += "حُذفت ملفات مؤقتة خارجية خاصة بالتطبيق (${formatBytes(r.first)})"
+        }
+        runCatching { context.codeCacheDir }.getOrNull()?.let { code ->
+            val r = cleanDir(code)
+            freed += r.first; count += r.second
+        }
+
+        // Stale SQLite sidecars in the databases folder (older than 1 hour only,
+        // so an active database is never disturbed mid-write).
+        var staleFreed = 0L
+        var staleCount = 0
+        runCatching { context.getDatabasePath("security.db").parentFile }.getOrNull()
+            ?.listFiles()
+            ?.filter { it.name.endsWith("-wal") || it.name.endsWith("-shm") }
+            ?.forEach { sidecar ->
+                if (System.currentTimeMillis() - sidecar.lastModified() > 3_600_000L) {
+                    val len = sidecar.length()
+                    if (sidecar.delete()) {
+                        staleFreed += len
+                        staleCount++
+                    }
+                }
+            }
+        if (staleCount > 0) {
+            freed += staleFreed; count += staleCount
+            details += "نُظّفت مخلفات قاعدة البيانات القديمة (${formatBytes(staleFreed)})"
+        }
+
+        val after = measureCaches(context)
+        if (count == 0) details += "لا ملفات مؤقتة قابلة للتنظيف الآن — الجهاز نظيف أصلًا."
+        details += "مخلفات تطبيقات أخرى لا يمكن حذفها مباشرة في Android الحديث؛ افتح «مسرّع الهاتف» لمراجعة تطبيقات الخلفية الثقيلة وإيقافها بإذنك."
+        return CleanupResult(
+            freedBytes = freed,
+            filesDeleted = count,
+            cacheBytesBefore = before,
+            cacheBytesAfter = after,
+            detailsAr = details,
+        )
+    }
 }

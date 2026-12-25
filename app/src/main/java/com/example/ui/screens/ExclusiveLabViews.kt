@@ -760,8 +760,11 @@ fun ThermalPulseView(
 fun PerformanceBoosterView(
     report: PerformanceReport?,
     isScanning: Boolean,
+    cleanupResult: PerformanceBooster.CleanupResult? = null,
+    isBoosting: Boolean = false,
     onBack: () -> Unit,
     onScan: () -> Unit,
+    onBoost: () -> Unit = {},
     onOpenAppControls: (String) -> Unit,
     onOpenBatterySettings: () -> Unit,
 ) {
@@ -830,6 +833,27 @@ fun PerformanceBoosterView(
                         Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
                         Text(if (isScanning) "جارٍ الفحص…" else "فحص الرام والأداء الآن")
+                    }
+                    Button(
+                        onClick = onBoost,
+                        enabled = !isBoosting,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("perf_clean_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (isBoosting) "جارٍ تنظيف المؤقتات…" else "تنظيف المؤقتات والمخلفات الآن")
+                    }
+                    if (cleanupResult != null) {
+                        Text(
+                            "حُرّرت ${PerformanceBooster.formatBytes(cleanupResult.freedBytes)} (${cleanupResult.filesDeleted} ملف) — الحماية وجدار الحماية ما زالا يعملان",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("perf_cleanup_result"),
+                        )
+                        cleanupResult.detailsAr.forEach { detail ->
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (report != null) {
                         val score = PerformanceBooster.healthScore(report)

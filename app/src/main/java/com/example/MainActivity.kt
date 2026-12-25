@@ -294,6 +294,8 @@ private fun SecurityShieldRoot(
     val isRefreshingThermal by viewModel.isRefreshingThermal.collectAsStateWithLifecycle()
     val performanceReport by viewModel.performanceReport.collectAsStateWithLifecycle()
     val isScanningPerformance by viewModel.isScanningPerformance.collectAsStateWithLifecycle()
+    val cleanupResult by viewModel.cleanupResult.collectAsStateWithLifecycle()
+    val isBoosting by viewModel.isBoosting.collectAsStateWithLifecycle()
     val wifiSecurityReport by viewModel.wifiSecurityReport.collectAsStateWithLifecycle()
     val passwordHealthResult by viewModel.passwordHealthResult.collectAsStateWithLifecycle()
     val isCheckingPasswordBreach by viewModel.isCheckingPasswordBreach.collectAsStateWithLifecycle()
@@ -517,7 +519,11 @@ private fun SecurityShieldRoot(
                         firewallLiveState = firewallLiveState,
                         blockedAppsCount = firewallApps.count { it.isBlocked },
                         isOnline = isOnline,
+                        performanceReport = performanceReport,
+                        cleanupResult = cleanupResult,
+                        isBoosting = isBoosting,
                         onStartScan = { viewModel.startScan(it) },
+                        onBoostPhone = { viewModel.boostPhone() },
                         onNavigateTab = { currentTab = it },
                         onOpenStorageScan = {
                             openFileTabSignal++
@@ -594,7 +600,9 @@ private fun SecurityShieldRoot(
                         isRefreshingThermal = isRefreshingThermal,
                         performanceReport = performanceReport,
                         isScanningPerformance = isScanningPerformance,
-                        wifiReport = wifiSecurityReport,
+                        cleanupResult = cleanupResult,
+                        isBoosting = isBoosting,
+                        wifiReport = wifiReport,
                         passwordResult = passwordHealthResult,
                         isCheckingPasswordBreach = isCheckingPasswordBreach,
                         onSetWebLinkProtection = { viewModel.setWebLinkProtectionEnabled(it) },
@@ -622,6 +630,7 @@ private fun SecurityShieldRoot(
                         onInspectPasteLink = { viewModel.inspectPasteLink(it) },
                         onRefreshThermal = { viewModel.refreshThermalSnapshot() },
                         onScanPerformance = { viewModel.scanPerformance() },
+                        onBoostPhone = { viewModel.boostPhone() },
                         onActivatePanicLockdown = { viewModel.activatePanicLockdown() },
                         behavioralEvents = behavioralEvents,
                         pendingRestoreItem = pendingRestoreItem,
